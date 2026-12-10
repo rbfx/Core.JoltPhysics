@@ -21,5 +21,7 @@ cmake -S . -B cmake-build/dev -G "Ninja Multi-Config" -DCMAKE_PREFIX_PATH=/path/
 
 ## Physics limits
 
+A dynamic body with a triangle mesh or GImpact mesh shape does not collide with a mesh, a terrain or a static plane.
+
 The Jolt physics system has fixed capacities. The defaults are 65536 bodies, 65536 body pairs and 10240 contact constraints.
 A big scene can need more. Set `PhysicsWorld::config.maxBodies_`, `maxBodyPairs_` and `maxContactConstraints_` before the first `PhysicsWorld` is created.
