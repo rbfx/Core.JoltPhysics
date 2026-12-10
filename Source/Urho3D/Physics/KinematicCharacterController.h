@@ -12,6 +12,7 @@
 
 namespace JPH
 {
+class CharacterVirtual;
 class Shape;
 }
 
@@ -128,6 +129,7 @@ public:
     const Vector3 GetLinearVelocity() const;
     /// Draw debug geometry.
     virtual void DrawDebugGeometry();
+    void DrawDebugGeometry(DebugRenderer* debug, bool depthTest) override;
 
 protected:
     JPH::Shape* GetOrCreateShape();
@@ -144,6 +146,7 @@ protected:
     /// Instantly reset character position to new value.
     void WarpKinematic(const Vector3& position);
 
+    void HandlePhysicsPreStep(StringHash eventType, VariantMap& eventData);
     void HandlePhysicsPreUpdate(StringHash eventType, VariantMap& eventData);
     void HandlePhysicsPostStep(StringHash eventType, VariantMap& eventData);
     void HandlePhysicsPostUpdate(StringHash eventType, VariantMap& eventData);
@@ -168,14 +171,26 @@ protected:
     Vector3 gravity_{ Vector3(0.0f, -14.0f, 0.0f) };
 
     WeakPtr<PhysicsWorld> physicsWorld_;
-    /// Jolt collision shape. A later step creates it.
+    /// Jolt collision shape. This component owns one reference.
     JPH::Shape* shape_{};
-    /// Stored state until a later step creates the Jolt character. shortcut: no simulation, replace with Jolt CharacterVirtual.
+    ea::unique_ptr<JPH::CharacterVirtual> character_;
+    /// ID of the kinematic body that other bodies see. The invalid value means no body.
+    unsigned innerBodyId_{M_MAX_UNSIGNED};
     bool trigger_{true};
-    bool addedToWorld_{};
+    bool onGround_{};
+    float verticalVelocity_{};
+    /// Jump speed of the last jump. It also limits the rise speed.
+    float currentJumpSpeed_{9.0f};
+    Vector3 up_{Vector3::UP};
+    /// Direction of the rise after a jump.
+    Vector3 jumpAxis_{Vector3::UP};
     Vector3 walkIncrement_;
-    Vector3 linearVelocity_;
     Vector3 angularVelocity_;
+
+    /// Create or destroy the inner body to match the current settings.
+    void UpdateInnerBody();
+    void DestroyInnerBody();
+
     ea::unordered_map<SharedPtr<RigidBody>, bool> activeTriggerContacts_;
     bool activeTriggerFlag_{};
 
