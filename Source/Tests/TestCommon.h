@@ -23,6 +23,40 @@
 namespace Tests
 {
 
+inline Urho3D::SharedPtr<Urho3D::Model> CreateModel(Urho3D::Context* context, const ea::vector<Urho3D::Vector3>& vertices, const ea::vector<unsigned short>& indices)
+{
+    using namespace Urho3D;
+    auto vertexBuffer = MakeShared<VertexBuffer>(context);
+    vertexBuffer->SetShadowed(true);
+    vertexBuffer->SetSize(vertices.size(), MASK_POSITION);
+    vertexBuffer->Update(vertices.data());
+    auto indexBuffer = MakeShared<IndexBuffer>(context);
+    indexBuffer->SetShadowed(true);
+    indexBuffer->SetSize(indices.size(), false);
+    indexBuffer->Update(indices.data());
+
+    auto geometry = MakeShared<Geometry>(context);
+    geometry->SetVertexBuffer(0, vertexBuffer);
+    geometry->SetIndexBuffer(indexBuffer);
+    geometry->SetDrawRange(TRIANGLE_LIST, 0, indices.size(), 0, vertices.size());
+
+    auto model = MakeShared<Model>(context);
+    model->SetNumGeometries(1);
+    model->SetGeometry(0, 0, geometry);
+    return model;
+}
+
+/// Box of the given size with its center at the origin.
+inline Urho3D::SharedPtr<Urho3D::Model> CreateBoxModel(Urho3D::Context* context, const Urho3D::Vector3& size)
+{
+    using namespace Urho3D;
+    ea::vector<Vector3> vertices;
+    for (unsigned i = 0; i < 8; ++i)
+        vertices.push_back(size * Vector3(i & 1 ? 0.5f : -0.5f, i & 2 ? 0.5f : -0.5f, i & 4 ? 0.5f : -0.5f));
+    return CreateModel(context, vertices,
+        {0, 2, 3, 0, 3, 1, 4, 5, 7, 4, 7, 6, 0, 1, 5, 0, 5, 4, 2, 6, 7, 2, 7, 3, 0, 4, 6, 0, 6, 2, 1, 3, 7, 1, 7, 5});
+}
+
 /// Create a context with the scene and physics objects registered.
 inline Urho3D::SharedPtr<Urho3D::Context> MakePhysicsTestContext()
 {

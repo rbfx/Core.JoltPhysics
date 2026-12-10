@@ -146,7 +146,7 @@ protected:
     /// Instantly reset character position to new value.
     void WarpKinematic(const Vector3& position);
 
-    void HandlePhysicsPreStep(StringHash eventType, VariantMap& eventData);
+    void HandlePhysicsCharacterStep(StringHash eventType, VariantMap& eventData);
     void HandlePhysicsPreUpdate(StringHash eventType, VariantMap& eventData);
     void HandlePhysicsPostStep(StringHash eventType, VariantMap& eventData);
     void HandlePhysicsPostUpdate(StringHash eventType, VariantMap& eventData);

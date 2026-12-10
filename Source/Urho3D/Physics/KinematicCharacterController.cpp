@@ -170,7 +170,7 @@ void KinematicCharacterController::OnSceneSet(Scene* previousScene, Scene* scene
         physicsWorld_ = scene->GetOrCreateComponent<PhysicsWorld>();
         ActivateIfEnabled();
         SubscribeToEvent(physicsWorld_, E_PHYSICSPREUPDATE, URHO3D_HANDLER(KinematicCharacterController, HandlePhysicsPreUpdate));
-        SubscribeToEvent(physicsWorld_, E_PHYSICSPRESTEP, URHO3D_HANDLER(KinematicCharacterController, HandlePhysicsPreStep));
+        SubscribeToEvent(physicsWorld_, E_PHYSICSCHARACTERSTEP, URHO3D_HANDLER(KinematicCharacterController, HandlePhysicsCharacterStep));
         SubscribeToEvent(physicsWorld_, E_PHYSICSPOSTSTEP, URHO3D_HANDLER(KinematicCharacterController, HandlePhysicsPostStep));
         SubscribeToEvent(physicsWorld_, E_PHYSICSPOSTUPDATE, URHO3D_HANDLER(KinematicCharacterController, HandlePhysicsPostUpdate));
     }
@@ -191,12 +191,12 @@ void KinematicCharacterController::HandlePhysicsPreUpdate(StringHash eventType, 
         WarpKinematic(position);
 }
 
-void KinematicCharacterController::HandlePhysicsPreStep(StringHash eventType, VariantMap& eventData)
+void KinematicCharacterController::HandlePhysicsCharacterStep(StringHash eventType, VariantMap& eventData)
 {
     if (!IsEnabledEffective() || !character_)
         return;
 
-    const float timeStep = eventData[PhysicsPreStep::P_TIMESTEP].GetFloat();
+    const float timeStep = eventData[PhysicsCharacterStep::P_TIMESTEP].GetFloat();
     if (timeStep <= 0.0f)
         return;
 

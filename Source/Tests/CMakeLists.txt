@@ -12,6 +12,12 @@ add_executable (Tests.Jolt
     TestCharacter.cpp
     TestVehicle.cpp
     TestEvents.cpp
+    TestEngineHooks.cpp
+    Replica/CommonUtils.cpp
+    Replica/NetworkUtils.cpp
+    Replica/SceneUtils.cpp
+    Replica/PredictedKinematicController.cpp
+    Replica/PhysicsTickSynchronizer.cpp
 )
 target_link_libraries (Tests.Jolt PRIVATE Plugin.Jolt catch2)
 target_compile_features (Tests.Jolt PRIVATE cxx_std_17)

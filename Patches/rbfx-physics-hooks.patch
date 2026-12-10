@@ -1,0 +1,369 @@
+diff --git a/Source/Urho3D/Navigation/NavigationMesh.cpp b/Source/Urho3D/Navigation/NavigationMesh.cpp
+index ce2ba310f2..9151646ba5 100644
+--- a/Source/Urho3D/Navigation/NavigationMesh.cpp
++++ b/Source/Urho3D/Navigation/NavigationMesh.cpp
+@@ -29,6 +29,8 @@
+ #include "Urho3D/Navigation/OffMeshConnection.h"
+ #ifdef URHO3D_PHYSICS
+ #include "Urho3D/Physics/CollisionShape.h"
++#else
++#include "Urho3D/Scene/ScenePhysicsEvents.h"
+ #endif
+ #include "Urho3D/Scene/Scene.h"
+ #include "Urho3D/Scene/SceneEvents.h"
+@@ -1232,6 +1234,26 @@ void NavigationMesh::CollectTileGeometry(NavBuildData& build, const Matrix3x4& r
+                     break;
+                 }
+ 
++                continue;
++            }
++#else
++            Scene* scene = geometryInfo.component_->GetScene();
++            if (scene && !dynamic_cast<Drawable*>(geometryInfo.component_))
++            {
++                using namespace NavigationGeometryBuild;
++                VariantMap& eventData = scene->GetEventDataMap();
++                eventData[P_COMPONENT] = geometryInfo.component_;
++                eventData[P_BUILDDATA] = static_cast<void*>(&build);
++                eventData[P_TRANSFORM] = transform;
++                eventData[P_AREAID] = static_cast<unsigned>(geometryInfo.areaId_);
++                scene->SendEvent(E_NAVIGATIONGEOMETRYBUILD, eventData);
++
++                if (auto* model = static_cast<Model*>(eventData[P_MODEL].GetPtr()))
++                {
++                    const unsigned lodLevel = eventData[P_LODLEVEL].GetUInt();
++                    for (unsigned j = 0; j < model->GetNumGeometries(); ++j)
++                        AddTriMeshGeometry(build, model->GetGeometry(j, lodLevel), transform, geometryInfo.areaId_);
++                }
+                 continue;
+             }
+ #endif
+diff --git a/Source/Urho3D/Navigation/NavigationUtils.cpp b/Source/Urho3D/Navigation/NavigationUtils.cpp
+index 306323149b..41f2d91b7d 100644
+--- a/Source/Urho3D/Navigation/NavigationUtils.cpp
++++ b/Source/Urho3D/Navigation/NavigationUtils.cpp
+@@ -16,6 +16,9 @@
+ #include "Urho3D/Scene/Node.h"
+ #ifdef URHO3D_PHYSICS
+     #include "Urho3D/Physics/CollisionShape.h"
++#else
++    #include "Urho3D/Scene/Scene.h"
++    #include "Urho3D/Scene/ScenePhysicsEvents.h"
+ #endif
+ 
+ #include <Detour/DetourAlloc.h>
+@@ -173,6 +176,20 @@ void AppendNavigationGeometry(
+         }
+     }
+     if (!collisionShapeFound)
++#else
++    bool collisionShapeFound = false;
++    if (Scene* scene = node->GetScene())
++    {
++        using namespace NavigationGeometryCollect;
++        VariantMap& eventData = scene->GetEventDataMap();
++        eventData[P_NODE] = node;
++        eventData[P_GEOMETRYLIST] = static_cast<void*>(&geometryList);
++        eventData[P_INVERSEROOTTRANSFORM] = inverseRootTransform;
++        eventData[P_AREAID] = static_cast<unsigned>(areaId);
++        scene->SendEvent(E_NAVIGATIONGEOMETRYCOLLECT, eventData);
++        collisionShapeFound = eventData[P_HANDLED].GetBool();
++    }
++    if (!collisionShapeFound)
+ #endif
+     {
+         ea::vector<Drawable*> drawables;
+diff --git a/Source/Urho3D/Particles/Nodes/BounceInstance.h b/Source/Urho3D/Particles/Nodes/BounceInstance.h
+index 9681530fe0..503ca364f9 100644
+--- a/Source/Urho3D/Particles/Nodes/BounceInstance.h
++++ b/Source/Urho3D/Particles/Nodes/BounceInstance.h
+@@ -7,6 +7,8 @@
+ #include "Urho3D/Particles/Nodes/ApplyForce.h"
+ #if URHO3D_PHYSICS
+ #include "Urho3D/Physics/PhysicsWorld.h"
++#else
++#include "Urho3D/Scene/ScenePhysicsEvents.h"
+ #endif
+ #include "Urho3D/Scene/Node.h"
+ #include "Urho3D/Math/Ray.h"
+@@ -38,6 +40,32 @@ public:
+             pin3[i] = pin1[i];
+             RayCastAndBounce(context, node, physics, pin2[i], pin3[i]);
+         }
++#else
++        using namespace ParticleBounce;
++        auto bounce = static_cast<Bounce*>(GetGraphNode());
++        Scene* scene = GetScene();
++        for (unsigned i = 0; i < numParticles; ++i)
++        {
++            pin2[i] = pin0[i];
++            pin3[i] = pin1[i];
++
++            VariantMap& eventData = scene->GetEventDataMap();
++            eventData[P_NODE] = GetNode();
++            eventData[P_POSITION] = pin2[i];
++            eventData[P_VELOCITY] = pin3[i];
++            eventData[P_TIMESTEP] = context.timeStep_;
++            eventData[P_BOUNCEFACTOR] = bounce->GetBounceFactor();
++            eventData[P_DAMPEN] = bounce->GetDampen();
++            scene->SendEvent(E_PARTICLEBOUNCE, eventData);
++
++            if (eventData[P_HANDLED].GetBool())
++            {
++                pin2[i] = eventData[P_POSITION].GetVector3();
++                pin3[i] = eventData[P_VELOCITY].GetVector3();
++            }
++            else
++                pin2[i] += pin3[i] * context.timeStep_;
++        }
+ #endif
+     }
+ };
+diff --git a/Source/Urho3D/Replica/TickSynchronizer.cpp b/Source/Urho3D/Replica/TickSynchronizer.cpp
+index 9f38f9d6df..dd1db4080e 100644
+--- a/Source/Urho3D/Replica/TickSynchronizer.cpp
++++ b/Source/Urho3D/Replica/TickSynchronizer.cpp
+@@ -12,6 +12,10 @@
+ #include "Urho3D/Physics/PhysicsEvents.h"
+ #include "Urho3D/Scene/Scene.h"
+ #include "Urho3D/Scene/SceneEvents.h"
++#else
++#include "Urho3D/Scene/Scene.h"
++#include "Urho3D/Scene/SceneEvents.h"
++#include "Urho3D/Scene/ScenePhysicsEvents.h"
+ #endif
+ 
+ namespace Urho3D
+@@ -117,6 +121,14 @@ SceneUpdateSynchronizer::SceneUpdateSynchronizer(Scene* scene, const Params& par
+ 
+         SubscribeToEvent(scene, E_SCENESUBSYSTEMUPDATE, &SceneUpdateSynchronizer::UpdatePhysics);
+     }
++#else
++    using namespace PhysicsSyncSetup;
++    VariantMap& eventData = scene->GetEventDataMap();
++    eventData[P_ENABLE] = true;
++    eventData[P_SERVER] = params_.isServer_;
++    scene->SendEvent(E_PHYSICSSYNCSETUP, eventData);
++
++    SubscribeToEvent(scene, E_SCENESUBSYSTEMUPDATE, &SceneUpdateSynchronizer::UpdatePhysics);
+ #endif
+ }
+ 
+@@ -131,6 +143,14 @@ SceneUpdateSynchronizer::~SceneUpdateSynchronizer()
+         physicsWorld_->SetManualUpdate(false);
+         physicsWorld_->SetInterpolation(wasInterpolated_);
+     }
++#else
++    if (scene_)
++    {
++        using namespace PhysicsSyncSetup;
++        VariantMap& eventData = scene_->GetEventDataMap();
++        eventData[P_ENABLE] = false;
++        scene_->SendEvent(E_PHYSICSSYNCSETUP, eventData);
++    }
+ #endif
+ }
+ 
+@@ -154,6 +174,15 @@ void SceneUpdateSynchronizer::UpdateFollowerFrequency()
+ #ifdef URHO3D_PHYSICS
+     if (physicsWorld_)
+         sync_.SetFollowerFrequency(physicsWorld_->GetFps());
++#else
++    if (scene_)
++    {
++        using namespace PhysicsSyncFrequency;
++        VariantMap& eventData = scene_->GetEventDataMap();
++        scene_->SendEvent(E_PHYSICSSYNCFREQUENCY, eventData);
++        if (const unsigned fps = eventData[P_FPS].GetUInt())
++            sync_.SetFollowerFrequency(fps);
++    }
+ #endif
+ }
+ 
+@@ -179,6 +208,18 @@ void SceneUpdateSynchronizer::UpdatePhysics()
+             sync_.GetPendingFollowerTicks(), fixedTimeStep, overtime, synchronizedNetworkFrame_);
+         synchronizedNetworkFrame_ = ea::nullopt;
+     }
++#else
++    if (scene_)
++    {
++        using namespace PhysicsSyncUpdate;
++        VariantMap& eventData = scene_->GetEventDataMap();
++        eventData[P_NUMSTEPS] = sync_.GetPendingFollowerTicks();
++        eventData[P_TIMESTEP] = 1.0f / sync_.GetFollowerFrequency();
++        eventData[P_ACCUMULATEDTIME] = sync_.GetFollowerAccumulatedTime();
++        eventData[P_SYNC] = static_cast<void*>(&synchronizedNetworkFrame_);
++        scene_->SendEvent(E_PHYSICSSYNCUPDATE, eventData);
++        synchronizedNetworkFrame_ = ea::nullopt;
++    }
+ #endif
+ }
+ 
+diff --git a/Source/Urho3D/Scene/Component.cpp b/Source/Urho3D/Scene/Component.cpp
+index a1385e99cd..d13afb2fc5 100644
+--- a/Source/Urho3D/Scene/Component.cpp
++++ b/Source/Urho3D/Scene/Component.cpp
+@@ -188,6 +188,9 @@ Component* Component::GetFixedUpdateSource()
+     {
+ #ifdef URHO3D_PHYSICS
+         ret = scene->GetComponent<PhysicsWorld>();
++#else
++        // A physics plugin can supply the world.
++        ret = scene->GetComponent(StringHash("PhysicsWorld"));
+ #endif
+ #ifdef URHO3D_PHYSICS2D
+         if (!ret)
+diff --git a/Source/Urho3D/Scene/LogicComponent.cpp b/Source/Urho3D/Scene/LogicComponent.cpp
+index 27f2e9a965..9f3fc014a4 100644
+--- a/Source/Urho3D/Scene/LogicComponent.cpp
++++ b/Source/Urho3D/Scene/LogicComponent.cpp
+@@ -6,9 +6,7 @@
+ #include "Urho3D/Precompiled.h"
+ 
+ #include "Urho3D/IO/Log.h"
+-#if defined(URHO3D_PHYSICS) || defined(URHO3D_PHYSICS2D)
+-    #include "Urho3D/Physics/PhysicsEvents.h"
+-#endif
++#include "Urho3D/Physics/PhysicsEvents.h"
+ #include "Urho3D/Scene/LogicComponent.h"
+ #include "Urho3D/Scene/Scene.h"
+ #include "Urho3D/Scene/SceneEvents.h"
+@@ -100,10 +98,8 @@ void LogicComponent::OnSceneSet(Scene* previousScene, Scene* scene)
+         UnsubscribeFromEvent(GetPostUpdateEvent());
+         UnsubscribeFromEvent(E_WORLDORIGINUPDATE);
+         UnsubscribeFromEvent(E_WORLDORIGINPOSTUPDATE);
+-#if defined(URHO3D_PHYSICS) || defined(URHO3D_PHYSICS2D)
+         UnsubscribeFromEvent(E_PHYSICSPRESTEP);
+         UnsubscribeFromEvent(E_PHYSICSPOSTSTEP);
+-#endif
+         currentEventMask_ = USE_NO_EVENT;
+     }
+ }
+@@ -141,14 +137,12 @@ void LogicComponent::UpdateEventSubscription()
+     updateSubscription(
+         scene, E_WORLDORIGINPOSTUPDATE, USE_WORLDORIGINPOSTUPDATE, &LogicComponent::HandleWorldOriginPostUpdate, false);
+ 
+-#if defined(URHO3D_PHYSICS) || defined(URHO3D_PHYSICS2D)
+     Component* world = GetFixedUpdateSource();
+     if (!world)
+         return;
+ 
+     updateSubscription(world, E_PHYSICSPRESTEP, USE_FIXEDUPDATE, &LogicComponent::HandlePhysicsPreStep, false);
+     updateSubscription(world, E_PHYSICSPOSTSTEP, USE_FIXEDPOSTUPDATE, &LogicComponent::HandlePhysicsPostStep, false);
+-#endif
+ }
+ 
+ void LogicComponent::HandleSceneUpdate(StringHash eventType, VariantMap& eventData)
+@@ -182,8 +176,6 @@ void LogicComponent::HandleScenePostUpdate(StringHash eventType, VariantMap& eve
+     PostUpdate(eventData[P_TIMESTEP].GetFloat());
+ }
+ 
+-#if defined(URHO3D_PHYSICS) || defined(URHO3D_PHYSICS2D)
+-
+ void LogicComponent::HandlePhysicsPreStep(StringHash eventType, VariantMap& eventData)
+ {
+     using namespace PhysicsPreStep;
+@@ -207,8 +199,6 @@ void LogicComponent::HandlePhysicsPostStep(StringHash eventType, VariantMap& eve
+     FixedPostUpdate(eventData[P_TIMESTEP].GetFloat());
+ }
+ 
+-#endif
+-
+ void LogicComponent::HandleWorldOriginUpdate(StringHash eventType, VariantMap& eventData)
+ {
+     using namespace WorldOriginUpdate;
+diff --git a/Source/Urho3D/Scene/LogicComponent.h b/Source/Urho3D/Scene/LogicComponent.h
+index 139a784840..0c3077f91e 100644
+--- a/Source/Urho3D/Scene/LogicComponent.h
++++ b/Source/Urho3D/Scene/LogicComponent.h
+@@ -95,12 +95,10 @@ private:
+     void HandleSceneUpdate(StringHash eventType, VariantMap& eventData);
+     /// Handle scene post-update event.
+     void HandleScenePostUpdate(StringHash eventType, VariantMap& eventData);
+-#if defined(URHO3D_PHYSICS) || defined(URHO3D_PHYSICS2D)
+     /// Handle physics pre-step event.
+     void HandlePhysicsPreStep(StringHash eventType, VariantMap& eventData);
+     /// Handle physics post-step event.
+     void HandlePhysicsPostStep(StringHash eventType, VariantMap& eventData);
+-#endif
+     /// Handle world origin update event.
+     void HandleWorldOriginUpdate(StringHash eventType, VariantMap& eventData);
+     /// Handle world origin post-update event.
+diff --git a/Source/Urho3D/Scene/ScenePhysicsEvents.h b/Source/Urho3D/Scene/ScenePhysicsEvents.h
+new file mode 100644
+index 0000000000..2f4234e399
+--- /dev/null
++++ b/Source/Urho3D/Scene/ScenePhysicsEvents.h
+@@ -0,0 +1,72 @@
++// Copyright (c) 2026 the rbfx project.
++// This work is licensed under the terms of the MIT license.
++// For a copy, see <https://opensource.org/licenses/MIT> or the accompanying LICENSE file.
++
++/// \file
++/// Events for a physics implementation in a plugin. The engine sends them on the Scene
++/// only if the builtin physics is disabled.
++
++#pragma once
++
++#include "Urho3D/Core/Object.h"
++
++namespace Urho3D
++{
++
++/// One particle wants to move and bounce. A handler updates the position and the velocity.
++URHO3D_EVENT(E_PARTICLEBOUNCE, ParticleBounce)
++{
++    URHO3D_PARAM(P_NODE, Node);                 // Node pointer
++    URHO3D_PARAM(P_POSITION, Position);         // Vector3, local, in and out
++    URHO3D_PARAM(P_VELOCITY, Velocity);         // Vector3, in and out
++    URHO3D_PARAM(P_TIMESTEP, TimeStep);         // float
++    URHO3D_PARAM(P_BOUNCEFACTOR, BounceFactor); // float
++    URHO3D_PARAM(P_DAMPEN, Dampen);             // float
++    URHO3D_PARAM(P_HANDLED, Handled);           // bool, out
++}
++
++/// The navigation mesh collects the physics geometry of a node.
++URHO3D_EVENT(E_NAVIGATIONGEOMETRYCOLLECT, NavigationGeometryCollect)
++{
++    URHO3D_PARAM(P_NODE, Node);                                 // Node pointer
++    URHO3D_PARAM(P_GEOMETRYLIST, GeometryList);                 // NavigationGeometryInfoVector pointer
++    URHO3D_PARAM(P_INVERSEROOTTRANSFORM, InverseRootTransform); // Matrix3x4
++    URHO3D_PARAM(P_AREAID, AreaID);                             // unsigned
++    URHO3D_PARAM(P_HANDLED, Handled);                           // bool, out
++}
++
++/// The navigation mesh builds a tile from a component that is not a Drawable.
++/// A handler appends triangles to the build data or returns a model.
++URHO3D_EVENT(E_NAVIGATIONGEOMETRYBUILD, NavigationGeometryBuild)
++{
++    URHO3D_PARAM(P_COMPONENT, Component); // Component pointer
++    URHO3D_PARAM(P_BUILDDATA, BuildData); // NavBuildData pointer
++    URHO3D_PARAM(P_TRANSFORM, Transform); // Matrix3x4
++    URHO3D_PARAM(P_AREAID, AreaID);       // unsigned
++    URHO3D_PARAM(P_MODEL, Model);         // Model pointer, out
++    URHO3D_PARAM(P_LODLEVEL, LodLevel);   // unsigned, out
++}
++
++/// A network synchronizer starts or stops the manual update of the physics.
++URHO3D_EVENT(E_PHYSICSSYNCSETUP, PhysicsSyncSetup)
++{
++    URHO3D_PARAM(P_ENABLE, Enable); // bool
++    URHO3D_PARAM(P_SERVER, Server); // bool, only if enabled
++}
++
++/// The network synchronizer asks for the physics frequency.
++URHO3D_EVENT(E_PHYSICSSYNCFREQUENCY, PhysicsSyncFrequency)
++{
++    URHO3D_PARAM(P_FPS, Fps); // unsigned, out
++}
++
++/// The network synchronizer steps the physics.
++URHO3D_EVENT(E_PHYSICSSYNCUPDATE, PhysicsSyncUpdate)
++{
++    URHO3D_PARAM(P_NUMSTEPS, NumSteps);               // unsigned
++    URHO3D_PARAM(P_TIMESTEP, TimeStep);               // float
++    URHO3D_PARAM(P_ACCUMULATEDTIME, AccumulatedTime); // float
++    URHO3D_PARAM(P_SYNC, Sync);                       // ea::optional<NetworkFrameSync> pointer
++}
++
++} // namespace Urho3D

@@ -18,6 +18,8 @@ set (SOURCE_FILES
     PhysicsUtils.h
     PhysicsWorld.cpp
     PhysicsWorld.h
+    PredictedKinematicController.cpp
+    PredictedKinematicController.h
     RaycastVehicle.cpp
     RaycastVehicle.h
     RaycastVehicleWheel.cpp

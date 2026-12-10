@@ -8,13 +8,12 @@ It is a port of the rbfx Bullet physics module with the same interface.
 Build the rbfx engine with these settings:
 
 - `URHO3D_PHYSICS=OFF`. The plugin replaces the builtin physics.
-- `URHO3D_PHYSICS2D=ON`.
-- `Patches/rbfx-fixed-update-source.patch`. Without it, `LogicComponent::FixedUpdate` does not run.
+- `Patches/rbfx-physics-hooks.patch`. It adds the physics events that the plugin handles.
 
 Apply the patch in the engine source directory:
 
 ```bash
-git apply /path/to/rbfx-jolt/Patches/rbfx-fixed-update-source.patch
+git apply /path/to/rbfx-jolt/Patches/rbfx-physics-hooks.patch
 ```
 
 ## Build and test
@@ -46,6 +45,8 @@ Load `Plugin.Jolt` as an rbfx plugin. The plugin registers the physics component
 As an alternative, link `Plugin.Jolt` to the application and call `RegisterPhysicsLibrary(context)`.
 Include the headers as `Urho3D/Physics/*.h` from the `Source` directory of this project.
 
+The network prediction is supported: `PredictedKinematicController` and physics tick synchronization.
+
 ## Types in the public API
 
 Jolt types replace the Bullet types:
@@ -62,22 +63,16 @@ Jolt types replace the Bullet types:
 
 ## Differences and limits
 
-- There is no `PredictedKinematicController`.
-- There is no physics tick synchronization over the network.
-- Particles do not bounce on physics objects.
-- Navigation ignores `CollisionShape`.
 - A dynamic body with a triangle mesh or GImpact mesh shape does not collide with a mesh, a terrain or a static plane.
-- Rest thresholds are stored only. Jolt uses one global sleep threshold.
-- Anisotropic friction, rolling friction, contact processing threshold and CCD motion threshold are stored only.
+- Non-zero rest thresholds are stored only. Jolt uses one global sleep threshold.
+- Anisotropic friction, contact processing threshold and CCD motion threshold are stored only.
+- Rolling friction is an emulation. The contact impulse in collision events is an estimate for each manifold.
+- CCD ignores back faces.
 - A linear or angular factor locks an axis (0) or leaves it free. There are no partial factors.
 - Split impulse is stored only.
-- Constraint ERP and CFM are stored only.
-- A ray or a body does not hit the back face of a triangle mesh or a terrain.
-- The contact impulse in collision events is always 0.
-- A shape cast does not sweep a rotation. It uses the start rotation.
-- `PhysicsWorld::UpdateCollisions` does nothing.
+- `PhysicsWorld::UpdateCollisions` finds no new contacts and sends no events. Queries see moved bodies.
+- Constraint ERP and CFM apply only to the linear limits of hinge and slider constraints, and only when CFM > 0.
 - The angular velocity of `KinematicCharacterController` does not rotate its shape.
-- `PhysicsWorld` raycasts and queries do not find a `KinematicCharacterController`.
-- Dynamic bodies can push a trigger `KinematicCharacterController` that they move into.
+- The Jolt solver gives results that differ from Bullet.
 - The physics system has fixed capacities: 65536 bodies, 65536 body pairs and 10240 contact constraints.
   For a big scene, set `PhysicsWorld::config.maxBodies_`, `maxBodyPairs_` and `maxContactConstraints_` before you create the first `PhysicsWorld`.
