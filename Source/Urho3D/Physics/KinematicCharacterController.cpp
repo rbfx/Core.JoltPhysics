@@ -56,6 +56,33 @@ private:
     bool triggersOnly_;
 };
 
+/// Stops the push of dynamic bodies on a trigger character. Kinematic lifts must still carry it.
+class TriggerContactListener : public JPH::CharacterContactListener
+{
+public:
+    void OnContactAdded(const JPH::CharacterVirtual*, const JPH::CharacterContact& contact, JPH::CharacterContactSettings& settings) override
+    {
+        Apply(contact, settings);
+    }
+
+    void OnContactPersisted(const JPH::CharacterVirtual*, const JPH::CharacterContact& contact, JPH::CharacterContactSettings& settings) override
+    {
+        Apply(contact, settings);
+    }
+
+private:
+    static void Apply(const JPH::CharacterContact& contact, JPH::CharacterContactSettings& settings)
+    {
+        if (contact.mMotionTypeB == JPH::EMotionType::Dynamic)
+        {
+            settings.mCanPushCharacter = false;
+            settings.mCanReceiveImpulses = false;
+        }
+    }
+};
+
+TriggerContactListener triggerContactListener;
+
 } // namespace
 
 KinematicCharacterController::KinematicCharacterController(Context* context)
@@ -409,6 +436,7 @@ void KinematicCharacterController::ApplySettings(bool readdToWorld)
     // A trigger character does not push dynamic bodies. A non-trigger one has the Jolt default strength.
     character_->SetMass(trigger_ ? 0.0f : 70.0f);
     character_->SetMaxStrength(trigger_ ? 0.0f : 100.0f);
+    character_->SetListener(trigger_ ? &triggerContactListener : nullptr);
 
     if (readdToWorld)
         UpdateInnerBody();
@@ -427,8 +455,7 @@ void KinematicCharacterController::UpdateInnerBody()
     settings.mIsSensor = trigger_;
     settings.mAllowSleeping = false;
     settings.mCollisionGroup = JPH::CollisionGroup(physicsWorld_->GetGroupFilter(), colLayer_, colMask_);
-    // shortcut: user data 0 hides the body from PhysicsWorld raycasts and queries (the original ray hit has a null body).
-    // Add a character query result to PhysicsWorld if a caller needs it.
+    // The user data stays 0: PhysicsWorld queries hit the character with a null body, as the original ray hit does.
     const JPH::BodyID id =
         physicsWorld_->GetWorld()->GetBodyInterface().CreateAndAddBody(settings, JPH::EActivation::Activate);
     if (id.IsInvalid())
@@ -484,8 +511,6 @@ void KinematicCharacterController::SetTrigger(bool enable)
     if (enable == trigger_)
         return;
     trigger_ = enable;
-    // shortcut: Jolt dynamic bodies can still push a trigger character that they move into.
-    // Use a CharacterContactListener if that matters.
     if (character_)
         ApplySettings(true);
 }

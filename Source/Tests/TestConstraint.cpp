@@ -228,3 +228,49 @@ TEST_CASE("A constraint is loaded from XML", "[constraint]")
     CHECK(scene->GetChild("Own")->GetWorldRotation().RollAngle() == Catch::Approx(45.0f).margin(3.0f));
     CHECK(constraint->GetWorldPosition().Equals(Vector3(1.0f, 0.0f, 0.0f), 0.05f));
 }
+
+TEST_CASE("A hinge limit with CFM is soft", "[constraint]")
+{
+    const float cfm = GENERATE(0.0f, 0.2f);
+    Joint joint(CONSTRAINT_HINGE, Vector3(2.0f, 0.0f, 0.0f), Vector3(1.0f, 0.0f, 0.0f));
+    joint.constraint_->SetLowLimit(Vector2(-10.0f, 0.0f));
+    joint.constraint_->SetHighLimit(Vector2(10.0f, 0.0f));
+    joint.constraint_->SetCFM(cfm);
+    const auto angle = [&] { return Abs(joint.own_->GetNode()->GetWorldRotation().RollAngle()); };
+
+    joint.world_->SetGravity(Vector3(0.0f, -9.81f, 0.0f));
+    joint.own_->Activate();
+    Tests::StepPhysics(joint.world_, 240);
+    if (cfm > 0.0f)
+        CHECK(angle() > 14.0f);
+    else
+        CHECK(angle() == Catch::Approx(10.0f).margin(1.0f));
+
+    joint.world_->SetGravity(Vector3::ZERO);
+    joint.own_->SetUseGravity(false);
+    joint.own_->Activate();
+    Tests::StepPhysics(joint.world_, 240);
+    CHECK(angle() < 11.0f);
+}
+
+TEST_CASE("A body with a zero rest threshold never sleeps", "[constraint]")
+{
+    auto context = Tests::MakePhysicsTestContext();
+    auto scene = MakeShared<Scene>(context);
+    auto* world = scene->CreateComponent<PhysicsWorld>();
+    CreateBox(scene, "Floor", Vector3::ZERO, 0.0f);
+    RigidBody* linear = CreateBox(scene, "Linear", Vector3(0.0f, 1.0f, 0.0f), 1.0f);
+    linear->SetLinearRestThreshold(0.0f);
+    RigidBody* angular = CreateBox(scene, "Angular", Vector3(0.0f, 2.0f, 0.0f), 1.0f);
+    angular->SetAngularRestThreshold(0.0f);
+    // Creates the body again
+    angular->SetEnabled(false);
+    angular->SetEnabled(true);
+    CreateBox(scene, "FloorOfDefault", Vector3(5.0f, 0.0f, 0.0f), 0.0f);
+    RigidBody* normal = CreateBox(scene, "Default", Vector3(5.0f, 1.0f, 0.0f), 1.0f);
+
+    Tests::StepPhysics(world, 300);
+    CHECK(linear->IsActive());
+    CHECK(angular->IsActive());
+    CHECK_FALSE(normal->IsActive());
+}

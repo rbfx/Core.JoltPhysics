@@ -273,6 +273,7 @@ void Constraint::SetERP(float erp)
     if (erp != erp_)
     {
         erp_ = erp;
+        ApplyFrames();
     }
 }
 
@@ -283,6 +284,7 @@ void Constraint::SetCFM(float cfm)
     if (cfm != cfm_)
     {
         cfm_ = cfm;
+        ApplyFrames();
     }
 }
 
@@ -377,7 +379,17 @@ void Constraint::ApplyFrames()
     const auto axis1 = [this](const Vector3& axis) { return ToJoltVec3(otherRotation_.Normalized() * axis); };
     const auto axis2 = [this](const Vector3& axis) { return ToJoltVec3(rotation_.Normalized() * axis); };
 
-    // shortcut: ERP and CFM are stored only, Jolt has no equivalent. Map them to limit springs if a game needs it.
+    // CFM > 0 makes the hinge and slider limits soft, as the original ERP and CFM do. ERP 0 is the original default.
+    // shortcut: ERP without CFM, point, cone twist and the slider rotation limit stay stored only.
+    // Use motor or swing twist springs if a game needs them.
+    JPH::SpringSettings limitSpring;
+    if (cfm_ > 0.0f)
+    {
+        const float step = 1.0f / physicsWorld_->GetFps();
+        const float erp = erp_ > 0.0f ? Min(erp_, 1.0f) : 0.2f;
+        limitSpring = JPH::SpringSettings(JPH::ESpringMode::StiffnessAndDamping, erp / (cfm_ * step), (1.0f - erp) / cfm_);
+    }
+
     switch (constraintType_)
     {
     case CONSTRAINT_POINT:
@@ -407,6 +419,7 @@ void Constraint::ApplyFrames()
             settings.mNormalAxis2 = axis2(Vector3::RIGHT);
             settings.mLimitsMin = -half;
             settings.mLimitsMax = half;
+            settings.mLimitsSpringSettings = limitSpring;
             constraint_ = settings.Create(body1, body2);
         }
         break;
@@ -433,6 +446,7 @@ void Constraint::ApplyFrames()
                     settings.SetLimitedAxis(axis, low, low == high && low != 0.0f ? high + 1e-4f : high);
             };
             limit(EAxis::TranslationX, lowLimit_.x_, highLimit_.x_);
+            settings.mLimitsSpringSettings[EAxis::TranslationX] = limitSpring;
             // The original angle is the other body relative to the own body, so the sign changes
             limit(EAxis::RotationX, -highLimit_.y_ * M_DEGTORAD, -lowLimit_.y_ * M_DEGTORAD);
             constraint_ = settings.Create(body1, body2);

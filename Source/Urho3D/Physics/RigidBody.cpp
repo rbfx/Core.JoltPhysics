@@ -394,8 +394,10 @@ void RigidBody::SetLinearFactor(const Vector3& factor)
 
 void RigidBody::SetLinearRestThreshold(float threshold)
 {
-    // shortcut: stored only, Jolt uses one global sleep threshold. Upgrade with a per-body sleep test if needed.
+    // shortcut: only 0 (never sleep) has an effect, Jolt uses one global sleep threshold.
+    // Upgrade with a per-body sleep test if needed.
     linearRestThreshold_ = threshold;
+    ApplyBodySettings();
 }
 
 void RigidBody::SetLinearDamping(float damping)
@@ -427,8 +429,10 @@ void RigidBody::SetAngularFactor(const Vector3& factor)
 
 void RigidBody::SetAngularRestThreshold(float threshold)
 {
-    // shortcut: stored only, Jolt uses one global sleep threshold. Upgrade with a per-body sleep test if needed.
+    // shortcut: only 0 (never sleep) has an effect, Jolt uses one global sleep threshold.
+    // Upgrade with a per-body sleep test if needed.
     angularRestThreshold_ = threshold;
+    ApplyBodySettings();
 }
 
 void RigidBody::SetAngularDamping(float damping)
@@ -453,7 +457,7 @@ void RigidBody::SetAnisotropicFriction(const Vector3& friction)
 
 void RigidBody::SetRollingFriction(float friction)
 {
-    // shortcut: stored only, Jolt has no rolling friction. Upgrade with angular damping on contact if needed.
+    // Jolt has no rolling friction, PhysicsWorld emulates it
     rollingFriction_ = friction;
 }
 
@@ -757,6 +761,8 @@ void RigidBody::ApplyBodySettings()
     // The original physics reports contacts of kinematic and locked bodies with static bodies
     body_->SetCollideKinematicVsNonDynamic(motionType == JPH::EMotionType::Kinematic);
     body_->SetCollisionGroup(JPH::CollisionGroup(physicsWorld_->GetGroupFilter(), collisionLayer_, collisionMask_));
+    // A zero rest threshold means "never sleep" in the original physics
+    body_->SetAllowSleeping(linearRestThreshold_ != 0.0f && angularRestThreshold_ != 0.0f);
     body_->SetFriction(friction_);
     body_->SetRestitution(restitution_);
     body_->GetMotionPropertiesUnchecked()->SetLinearDamping(linearDamping_);

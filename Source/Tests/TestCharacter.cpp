@@ -194,3 +194,28 @@ TEST_CASE("The removal of a character, a world or a scene is safe", "[character]
         s.scene_ = nullptr;
     }
 }
+
+TEST_CASE("A dynamic body does not push a trigger character", "[character]")
+{
+    CharacterScene s;
+    RigidBody* box = s.AddBox(Vector3(1.5f, 0.5f, 0.0f), Vector3::ONE);
+    box->SetMass(10.0f);
+    box->SetLinearVelocity(Vector3(-4.0f, 0.0f, 0.0f));
+    s.StepPhysics(60);
+    CHECK(box->GetNode()->GetWorldPosition().x_ < 0.7f);
+    CHECK(s.node_->GetWorldPosition().x_ == Catch::Approx(0.0f).margin(0.05f));
+}
+
+TEST_CASE("A kinematic lift carries a trigger character", "[character]")
+{
+    CharacterScene s;
+    RigidBody* lift = s.AddBox(Vector3(0.0f, -0.4f, 0.0f), Vector3(4.0f, 1.0f, 4.0f));
+    lift->SetKinematic(true);
+    lift->SetMass(1.0f);
+    for (unsigned i = 0; i < 120; ++i)
+    {
+        lift->GetNode()->Translate(Vector3(0.0f, 0.02f, 0.0f));
+        s.StepPhysics(1);
+    }
+    CHECK(s.node_->GetWorldPosition().y_ == Catch::Approx(2.5f).margin(0.1f));
+}
