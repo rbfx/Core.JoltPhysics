@@ -71,6 +71,8 @@ Jolt types replace the Bullet types:
 - Anisotropic friction, rolling friction, contact processing threshold and CCD motion threshold are stored only.
 - A linear or angular factor locks an axis (0) or leaves it free. There are no partial factors.
 - Split impulse is stored only.
+- Constraint ERP and CFM are stored only.
+- A ray or a body does not hit the back face of a triangle mesh or a terrain.
 - The contact impulse in collision events is always 0.
 - A shape cast does not sweep a rotation. It uses the start rotation.
 - `PhysicsWorld::UpdateCollisions` does nothing.
