@@ -15,9 +15,10 @@
 #include "Urho3D/Replica/NetworkId.h"
 #include "Urho3D/Scene/Component.h"
 
+#include <EASTL/map.h>
 #include <EASTL/optional.h>
 #include <EASTL/unique_ptr.h>
-#include <EASTL/unordered_set.h>
+#include <EASTL/unordered_map.h>
 
 namespace JPH
 {
@@ -76,6 +77,32 @@ struct DelayedWorldTransform
     Vector3 worldPosition_;
     /// New world rotation.
     Quaternion worldRotation_;
+};
+
+/// Contact point of a collision pair. The normal points from the second body to the first body.
+struct PhysicsContact
+{
+    /// Worldspace position on the second body.
+    Vector3 position_;
+    /// Worldspace normal.
+    Vector3 normal_;
+    /// Distance between the surfaces, negative when they penetrate.
+    float distance_{};
+};
+
+/// Two bodies that are in contact.
+struct PhysicsCollisionPair
+{
+    /// First body, the one with the lower Jolt body ID.
+    WeakPtr<RigidBody> bodyA_;
+    /// Second body.
+    WeakPtr<RigidBody> bodyB_;
+    /// Revision of the first body in the last step in which Jolt reported the pair.
+    unsigned revisionA_{};
+    /// Revision of the second body in that step.
+    unsigned revisionB_{};
+    /// Contacts of the last step in which Jolt reported the pair.
+    ea::vector<PhysicsContact> contacts_;
 };
 
 /// Custom overrides of physics internals. To use overrides, must be set before the physics component is created.
@@ -289,8 +316,10 @@ private:
     ea::vector<CollisionShape*> collisionShapes_;
     /// Constraints in the world.
     ea::vector<Constraint*> constraints_;
-    /// Collision pairs on this frame. SendCollisionEvents fills it in a later step.
-    ea::unordered_set<ea::pair<WeakPtr<RigidBody>, WeakPtr<RigidBody> >> currentCollisions_;
+    /// Collision pairs on this step. The key holds both Jolt body IDs, so the event order is deterministic.
+    ea::map<unsigned long long, PhysicsCollisionPair> currentCollisions_;
+    /// Collision pairs on the previous step.
+    ea::map<unsigned long long, PhysicsCollisionPair> previousCollisions_;
     /// Delayed (parented) world transform assignments.
     ea::unordered_map<RigidBody*, DelayedWorldTransform> delayedWorldTransforms_;
     /// Cache for trimesh geometry data by model and LOD level.

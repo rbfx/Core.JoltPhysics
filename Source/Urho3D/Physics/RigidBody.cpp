@@ -342,6 +342,7 @@ void RigidBody::SetPosition(const Vector3& position)
     {
         bodyInterface->SetPosition(body_->GetID(), ToJoltVec3(position), JPH::EActivation::DontActivate);
         // A forced position must not blend with the old simulated position
+        ++revision_;
         ResetSimulationPose(true, false);
         Activate();
     }
@@ -352,6 +353,7 @@ void RigidBody::SetRotation(const Quaternion& rotation)
     if (JPH::BodyInterface* bodyInterface = GetBodyInterface(body_, physicsWorld_))
     {
         bodyInterface->SetRotation(body_->GetID(), ToJoltQuat(rotation.Normalized()), JPH::EActivation::DontActivate);
+        ++revision_;
         ResetSimulationPose(false, true);
         Activate();
     }
@@ -363,6 +365,7 @@ void RigidBody::SetTransform(const Vector3& position, const Quaternion& rotation
     {
         bodyInterface->SetPositionAndRotation(
             body_->GetID(), ToJoltVec3(position), ToJoltQuat(rotation.Normalized()), JPH::EActivation::DontActivate);
+        ++revision_;
         ResetSimulationPose(true, true);
         Activate();
     }
@@ -628,6 +631,9 @@ bool RigidBody::IsActive() const
 
 void RigidBody::UpdateMass()
 {
+    // Each re-add and each shape change comes through here
+    ++revision_;
+
     if (!body_ || !enableMassUpdate_ || !node_ || !physicsWorld_)
         return;
 
@@ -746,6 +752,8 @@ void RigidBody::ApplyBodySettings()
         bodyInterface->SetMotionQuality(bodyID, ccdRadius_ > 0.0f ? JPH::EMotionQuality::LinearCast : JPH::EMotionQuality::Discrete);
 
     body_->SetIsSensor(trigger_);
+    // The original physics reports contacts of kinematic and locked bodies with static bodies
+    body_->SetCollideKinematicVsNonDynamic(motionType == JPH::EMotionType::Kinematic);
     body_->SetCollisionGroup(JPH::CollisionGroup(physicsWorld_->GetGroupFilter(), collisionLayer_, collisionMask_));
     body_->SetFriction(friction_);
     body_->SetRestitution(restitution_);

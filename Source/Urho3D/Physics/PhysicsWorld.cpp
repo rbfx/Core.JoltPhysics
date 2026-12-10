@@ -34,6 +34,7 @@
 #include <Jolt/Physics/Collision/CastResult.h>
 #include <Jolt/Physics/Collision/CollideShape.h>
 #include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
+#include <Jolt/Physics/Collision/ContactListener.h>
 #include <Jolt/Physics/Collision/GroupFilter.h>
 #include <Jolt/Physics/Collision/NarrowPhaseQuery.h>
 #include <Jolt/Physics/Collision/ObjectLayerPairFilterTable.h>
@@ -47,6 +48,7 @@
 #include <Jolt/Renderer/DebugRendererSimple.h>
 
 #include <cmath>
+#include <mutex>
 #include <thread>
 
 namespace Urho3D
@@ -98,6 +100,102 @@ private:
     unsigned collisionMask_;
     JPH::BodyID ignoredBody_;
 };
+
+/// Contacts of one sub-shape pair, as a Jolt job thread reports them.
+struct ContactRecord
+{
+    unsigned long long bodies_;
+    unsigned long long subShapes_;
+    RigidBody* bodyA_;
+    RigidBody* bodyB_;
+    ea::vector<PhysicsContact> contacts_;
+};
+
+/// Contact listener. The callbacks run on job threads, so they only store records.
+class ContactRecorder : public JPH::ContactListener
+{
+public:
+    void OnContactAdded(const JPH::Body& body1, const JPH::Body& body2, const JPH::ContactManifold& manifold,
+        JPH::ContactSettings& settings) override
+    {
+        Record(body1, body2, manifold);
+    }
+
+    void OnContactPersisted(const JPH::Body& body1, const JPH::Body& body2, const JPH::ContactManifold& manifold,
+        JPH::ContactSettings& settings) override
+    {
+        Record(body1, body2, manifold);
+    }
+
+    /// Return the records in a deterministic order and clear the buffer. Call only outside of the Jolt update.
+    ea::vector<ContactRecord> Take()
+    {
+        ea::vector<ContactRecord> result;
+        result.swap(records_);
+        ea::sort(result.begin(), result.end(), [](const ContactRecord& lhs, const ContactRecord& rhs)
+        {
+            return lhs.bodies_ != rhs.bodies_ ? lhs.bodies_ < rhs.bodies_ : lhs.subShapes_ < rhs.subShapes_;
+        });
+        return result;
+    }
+
+private:
+    void Record(const JPH::Body& body1, const JPH::Body& body2, const JPH::ContactManifold& manifold)
+    {
+        const bool flipped = body2.GetID() < body1.GetID();
+        const JPH::Body& bodyA = flipped ? body2 : body1;
+        const JPH::Body& bodyB = flipped ? body1 : body2;
+
+        ContactRecord record;
+        record.bodies_ = static_cast<unsigned long long>(bodyA.GetID().GetIndexAndSequenceNumber()) << 32
+            | bodyB.GetID().GetIndexAndSequenceNumber();
+        record.subShapes_ = static_cast<unsigned long long>(manifold.mSubShapeID1.GetValue()) << 32
+            | manifold.mSubShapeID2.GetValue();
+        record.bodyA_ = reinterpret_cast<RigidBody*>(bodyA.GetUserData());
+        record.bodyB_ = reinterpret_cast<RigidBody*>(bodyB.GetUserData());
+        if (!record.bodyA_ || !record.bodyB_)
+            return;
+
+        // The Jolt normal points from body 1 to body 2
+        const Vector3 normal = ToVector3(manifold.mWorldSpaceNormal) * (flipped ? 1.0f : -1.0f);
+        for (JPH::uint i = 0; i < manifold.mRelativeContactPointsOn1.size(); ++i)
+        {
+            const JPH::RVec3 position =
+                flipped ? manifold.GetWorldSpaceContactPointOn1(i) : manifold.GetWorldSpaceContactPointOn2(i);
+            record.contacts_.push_back({ToVector3(position), normal, -manifold.mPenetrationDepth});
+        }
+
+        const std::lock_guard<std::mutex> lock(mutex_);
+        records_.push_back(ea::move(record));
+    }
+
+    std::mutex mutex_;
+    ea::vector<ContactRecord> records_;
+};
+
+void WriteContacts(VectorBuffer& dest, const ea::vector<PhysicsContact>& contacts, float normalSign)
+{
+    dest.Clear();
+    for (const PhysicsContact& contact : contacts)
+    {
+        dest.WriteVector3(contact.position_);
+        dest.WriteVector3(contact.normal_ * normalSign);
+        dest.WriteFloat(contact.distance_);
+        // shortcut: the impulse is always 0, the listener runs before the solver. Estimate it when a game needs it.
+        dest.WriteFloat(0.0f);
+    }
+}
+
+/// Return whether a pair does not send collision events.
+bool IsCollisionEventSkipped(const RigidBody& bodyA, const RigidBody& bodyB)
+{
+    if (bodyA.GetMass() == 0.0f && bodyB.GetMass() == 0.0f)
+        return true;
+    if (bodyA.GetCollisionEventMode() == COLLISION_NEVER || bodyB.GetCollisionEventMode() == COLLISION_NEVER)
+        return true;
+    return bodyA.GetCollisionEventMode() == COLLISION_ACTIVE && bodyB.GetCollisionEventMode() == COLLISION_ACTIVE
+        && !bodyA.IsActive() && !bodyB.IsActive();
+}
 
 /// Jolt debug renderer that sends lines to the Urho3D debug renderer.
 class JoltDebugRenderer : public JPH::DebugRendererSimple
@@ -258,6 +356,8 @@ struct PhysicsWorld::JoltData
             { return lhs.GetFriction() * rhs.GetFriction(); });
         system_.SetCombineRestitution([](const JPH::Body& lhs, const JPH::SubShapeID&, const JPH::Body& rhs, const JPH::SubShapeID&)
             { return lhs.GetRestitution() * rhs.GetRestitution(); });
+
+        system_.SetContactListener(&contactRecorder_);
     }
 
     JPH::BroadPhaseLayerInterfaceTable broadPhaseLayers_;
@@ -266,6 +366,7 @@ struct PhysicsWorld::JoltData
     JPH::Ref<JPH::GroupFilter> groupFilter_;
     JPH::TempAllocatorImpl tempAllocator_;
     JPH::JobSystemThreadPool jobSystem_;
+    ContactRecorder contactRecorder_;
     JPH::PhysicsSystem system_;
 };
 
@@ -645,7 +746,160 @@ JPH::GroupFilter* PhysicsWorld::GetGroupFilter() const
 
 void PhysicsWorld::SendCollisionEvents()
 {
-    // A later step collects the Jolt contacts here, fills currentCollisions_ and sends the collision events.
+    URHO3D_PROFILE("SendCollisionEvents");
+
+    previousCollisions_ = ea::move(currentCollisions_);
+    currentCollisions_.clear();
+    physicsCollisionData_.clear();
+    nodeCollisionData_.clear();
+
+    for (const ContactRecord& record : jolt_->contactRecorder_.Take())
+    {
+        if (IsCollisionEventSkipped(*record.bodyA_, *record.bodyB_))
+            continue;
+
+        PhysicsCollisionPair& pair = currentCollisions_[record.bodies_];
+        pair.bodyA_ = record.bodyA_;
+        pair.bodyB_ = record.bodyB_;
+        pair.revisionA_ = record.bodyA_->GetRevision();
+        pair.revisionB_ = record.bodyB_->GetRevision();
+        pair.contacts_.insert(pair.contacts_.end(), record.contacts_.begin(), record.contacts_.end());
+    }
+
+    // Jolt reports no contacts for sleeping bodies, so an unchanged sleeping pair keeps its stored contacts
+    const JPH::BodyInterface& bodyInterface = jolt_->system_.GetBodyInterface();
+    for (const auto& [key, pair] : previousCollisions_)
+    {
+        if (currentCollisions_.find(key) != currentCollisions_.end() || !pair.bodyA_ || !pair.bodyB_)
+            continue;
+        if (pair.bodyA_->IsActive() || pair.bodyB_->IsActive() || IsCollisionEventSkipped(*pair.bodyA_, *pair.bodyB_))
+            continue;
+        if (pair.revisionA_ != pair.bodyA_->GetRevision() || pair.revisionB_ != pair.bodyB_->GetRevision())
+            continue;
+        if (bodyInterface.IsAdded(JPH::BodyID(static_cast<JPH::uint32>(key >> 32)))
+            && bodyInterface.IsAdded(JPH::BodyID(static_cast<JPH::uint32>(key))))
+            currentCollisions_[key] = pair;
+    }
+
+    // Event handlers can destroy bodies and nodes, so check the weak pointers after each event
+    physicsCollisionData_[PhysicsCollision::P_WORLD] = this;
+    for (const auto& [key, pair] : currentCollisions_)
+    {
+        RigidBody* bodyA = pair.bodyA_;
+        RigidBody* bodyB = pair.bodyB_;
+        if (!bodyA || !bodyB)
+            continue;
+
+        Node* nodeA = bodyA->GetNode();
+        Node* nodeB = bodyB->GetNode();
+        const WeakPtr<Node> nodeWeakA(nodeA);
+        const WeakPtr<Node> nodeWeakB(nodeB);
+        const auto isRemoved = [&] { return !nodeWeakA || !nodeWeakB || !pair.bodyA_ || !pair.bodyB_; };
+        if (isRemoved())
+            continue;
+
+        const bool trigger = bodyA->IsTrigger() || bodyB->IsTrigger();
+        const bool newCollision = previousCollisions_.find(key) == previousCollisions_.end();
+
+        physicsCollisionData_[PhysicsCollision::P_NODEA] = nodeA;
+        physicsCollisionData_[PhysicsCollision::P_NODEB] = nodeB;
+        physicsCollisionData_[PhysicsCollision::P_BODYA] = bodyA;
+        physicsCollisionData_[PhysicsCollision::P_BODYB] = bodyB;
+        physicsCollisionData_[PhysicsCollision::P_TRIGGER] = trigger;
+        WriteContacts(contacts_, pair.contacts_, 1.0f);
+        physicsCollisionData_[PhysicsCollision::P_CONTACTS] = contacts_.GetBuffer();
+
+        if (newCollision)
+        {
+            SendEvent(E_PHYSICSCOLLISIONSTART, physicsCollisionData_);
+            if (isRemoved())
+                continue;
+        }
+
+        SendEvent(E_PHYSICSCOLLISION, physicsCollisionData_);
+        if (isRemoved())
+            continue;
+
+        nodeCollisionData_[NodeCollision::P_BODY] = bodyA;
+        nodeCollisionData_[NodeCollision::P_OTHERNODE] = nodeB;
+        nodeCollisionData_[NodeCollision::P_OTHERBODY] = bodyB;
+        nodeCollisionData_[NodeCollision::P_TRIGGER] = trigger;
+        nodeCollisionData_[NodeCollision::P_CONTACTS] = contacts_.GetBuffer();
+
+        if (newCollision)
+        {
+            nodeA->SendEvent(E_NODECOLLISIONSTART, nodeCollisionData_);
+            if (isRemoved())
+                continue;
+        }
+
+        nodeA->SendEvent(E_NODECOLLISION, nodeCollisionData_);
+        if (isRemoved())
+            continue;
+
+        // Flip the perspective to body B
+        WriteContacts(contacts_, pair.contacts_, -1.0f);
+        nodeCollisionData_[NodeCollision::P_BODY] = bodyB;
+        nodeCollisionData_[NodeCollision::P_OTHERNODE] = nodeA;
+        nodeCollisionData_[NodeCollision::P_OTHERBODY] = bodyA;
+        nodeCollisionData_[NodeCollision::P_CONTACTS] = contacts_.GetBuffer();
+
+        if (newCollision)
+        {
+            nodeB->SendEvent(E_NODECOLLISIONSTART, nodeCollisionData_);
+            if (isRemoved())
+                continue;
+        }
+
+        nodeB->SendEvent(E_NODECOLLISION, nodeCollisionData_);
+    }
+
+    physicsCollisionData_.clear();
+    nodeCollisionData_.clear();
+    physicsCollisionData_[PhysicsCollisionEnd::P_WORLD] = this;
+    for (const auto& [key, pair] : previousCollisions_)
+    {
+        RigidBody* bodyA = pair.bodyA_;
+        RigidBody* bodyB = pair.bodyB_;
+        if (currentCollisions_.find(key) != currentCollisions_.end() || !bodyA || !bodyB
+            || IsCollisionEventSkipped(*bodyA, *bodyB))
+            continue;
+
+        Node* nodeA = bodyA->GetNode();
+        Node* nodeB = bodyB->GetNode();
+        const WeakPtr<Node> nodeWeakA(nodeA);
+        const WeakPtr<Node> nodeWeakB(nodeB);
+        const auto isRemoved = [&] { return !nodeWeakA || !nodeWeakB || !pair.bodyA_ || !pair.bodyB_; };
+        if (isRemoved())
+            continue;
+
+        const bool trigger = bodyA->IsTrigger() || bodyB->IsTrigger();
+
+        physicsCollisionData_[PhysicsCollisionEnd::P_BODYA] = bodyA;
+        physicsCollisionData_[PhysicsCollisionEnd::P_BODYB] = bodyB;
+        physicsCollisionData_[PhysicsCollisionEnd::P_NODEA] = nodeA;
+        physicsCollisionData_[PhysicsCollisionEnd::P_NODEB] = nodeB;
+        physicsCollisionData_[PhysicsCollisionEnd::P_TRIGGER] = trigger;
+
+        SendEvent(E_PHYSICSCOLLISIONEND, physicsCollisionData_);
+        if (isRemoved())
+            continue;
+
+        nodeCollisionData_[NodeCollisionEnd::P_BODY] = bodyA;
+        nodeCollisionData_[NodeCollisionEnd::P_OTHERNODE] = nodeB;
+        nodeCollisionData_[NodeCollisionEnd::P_OTHERBODY] = bodyB;
+        nodeCollisionData_[NodeCollisionEnd::P_TRIGGER] = trigger;
+
+        nodeA->SendEvent(E_NODECOLLISIONEND, nodeCollisionData_);
+        if (isRemoved())
+            continue;
+
+        nodeCollisionData_[NodeCollisionEnd::P_BODY] = bodyB;
+        nodeCollisionData_[NodeCollisionEnd::P_OTHERNODE] = nodeA;
+        nodeCollisionData_[NodeCollisionEnd::P_OTHERBODY] = bodyA;
+
+        nodeB->SendEvent(E_NODECOLLISIONEND, nodeCollisionData_);
+    }
 }
 
 void PhysicsWorld::ApplyDelayedWorldTransforms()
@@ -713,18 +967,17 @@ void PhysicsWorld::GetCollidingBodies(ea::vector<RigidBody*>& result, const Rigi
 
     result.clear();
 
-    for (auto i = currentCollisions_.begin();
-         i != currentCollisions_.end(); ++i)
+    for (const auto& [key, pair] : currentCollisions_)
     {
-        if (i->first == body)
+        if (pair.bodyA_ == body)
         {
-            if (i->second)
-                result.push_back(i->second);
+            if (pair.bodyB_)
+                result.push_back(pair.bodyB_);
         }
-        else if (i->second == body)
+        else if (pair.bodyB_ == body)
         {
-            if (i->first)
-                result.push_back(i->first);
+            if (pair.bodyA_)
+                result.push_back(pair.bodyA_);
         }
     }
 }
