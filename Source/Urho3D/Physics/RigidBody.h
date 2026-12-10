@@ -277,6 +277,9 @@ public:
 
     /// Called before world origin is updated.
     void PrepareToWorldOriginUpdate() { hasSimulated_ = false; }
+    /// Return a counter that changes when the body is re-added, moved by force or gets a new shape.
+    /// @nobind
+    unsigned GetRevision() const { return revision_; }
 
 protected:
     /// Handle node being assigned.
@@ -364,6 +367,8 @@ private:
     bool useGravity_;
     /// Readd body to world flag.
     bool readdBody_;
+    /// Counter of changes that can end a contact of a sleeping body.
+    unsigned revision_{};
     /// Body exists in world flag.
     bool inWorld_;
     /// Mass update enable flag.
