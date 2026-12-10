@@ -33,6 +33,7 @@
 #include <Jolt/Physics/Collision/BroadPhase/ObjectVsBroadPhaseLayerFilterTable.h>
 #include <Jolt/Physics/Collision/CastResult.h>
 #include <Jolt/Physics/Collision/CollideShape.h>
+#include <Jolt/Physics/Collision/EstimateCollisionResponse.h>
 #include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
 #include <Jolt/Physics/Collision/ContactListener.h>
 #include <Jolt/Physics/Collision/GroupFilter.h>
@@ -93,13 +94,24 @@ public:
     bool ShouldCollideLocked(const JPH::Body& body) const override
     {
         const JPH::CollisionGroup& group = body.GetCollisionGroup();
-        return body.GetUserData() != 0 && (group.GetGroupID() & collisionMask_) != 0 && group.GetSubGroupID() != 0;
+        return (group.GetGroupID() & collisionMask_) != 0 && group.GetSubGroupID() != 0;
     }
 
 private:
     unsigned collisionMask_;
     JPH::BodyID ignoredBody_;
 };
+
+/// Return whether a pair does not send collision events.
+bool IsCollisionEventSkipped(const RigidBody& bodyA, const RigidBody& bodyB)
+{
+    if (bodyA.GetMass() == 0.0f && bodyB.GetMass() == 0.0f)
+        return true;
+    if (bodyA.GetCollisionEventMode() == COLLISION_NEVER || bodyB.GetCollisionEventMode() == COLLISION_NEVER)
+        return true;
+    return bodyA.GetCollisionEventMode() == COLLISION_ACTIVE && bodyB.GetCollisionEventMode() == COLLISION_ACTIVE
+        && !bodyA.IsActive() && !bodyB.IsActive();
+}
 
 /// Contacts of one sub-shape pair, as a Jolt job thread reports them.
 struct ContactRecord
@@ -109,6 +121,16 @@ struct ContactRecord
     RigidBody* bodyA_;
     RigidBody* bodyB_;
     ea::vector<PhysicsContact> contacts_;
+};
+
+/// Rolling friction of one contact manifold.
+struct RollingRecord
+{
+    unsigned long long bodies_;
+    unsigned long long subShapes_;
+    /// Angular impulse limit.
+    float limit_;
+    JPH::Vec3 normal_;
 };
 
 /// Contact listener. The callbacks run on job threads, so they only store records.
@@ -130,13 +152,25 @@ public:
     void OnContactAdded(const JPH::Body& body1, const JPH::Body& body2, const JPH::ContactManifold& manifold,
         JPH::ContactSettings& settings) override
     {
-        Record(body1, body2, manifold);
+        Record(body1, body2, manifold, settings);
     }
 
     void OnContactPersisted(const JPH::Body& body1, const JPH::Body& body2, const JPH::ContactManifold& manifold,
         JPH::ContactSettings& settings) override
     {
-        Record(body1, body2, manifold);
+        Record(body1, body2, manifold, settings);
+    }
+
+    /// Return the rolling friction records in a deterministic order and clear the buffer.
+    ea::vector<RollingRecord> TakeRolling()
+    {
+        ea::vector<RollingRecord> result;
+        result.swap(rollingRecords_);
+        ea::sort(result.begin(), result.end(), [](const RollingRecord& lhs, const RollingRecord& rhs)
+        {
+            return lhs.bodies_ != rhs.bodies_ ? lhs.bodies_ < rhs.bodies_ : lhs.subShapes_ < rhs.subShapes_;
+        });
+        return result;
     }
 
     /// Return the records in a deterministic order and clear the buffer. Call only outside of the Jolt update.
@@ -152,7 +186,8 @@ public:
     }
 
 private:
-    void Record(const JPH::Body& body1, const JPH::Body& body2, const JPH::ContactManifold& manifold)
+    void Record(const JPH::Body& body1, const JPH::Body& body2, const JPH::ContactManifold& manifold,
+        const JPH::ContactSettings& settings)
     {
         const bool flipped = body2.GetID() < body1.GetID();
         const JPH::Body& bodyA = flipped ? body2 : body1;
@@ -168,21 +203,49 @@ private:
         if (!record.bodyA_ || !record.bodyB_)
             return;
 
+        // Combine rolling friction as Bullet does
+        const float rolling = Min(record.bodyA_->GetRollingFriction() * bodyB.GetFriction()
+            + record.bodyB_->GetRollingFriction() * bodyA.GetFriction(), 10.0f);
+
+        // The listener runs before the solver, so the impulses are an estimate for this pair alone
+        // shortcut: each manifold of a pair gets a full estimate, so a pair with several manifolds reports and uses
+        // too much impulse. Share the impulse between near-parallel manifolds if a game needs it.
+        JPH::CollisionEstimationResult estimate;
+        if (!settings.mIsSensor && (bodyA.IsDynamic() || bodyB.IsDynamic())
+            && (rolling > 0.0f || !IsCollisionEventSkipped(*record.bodyA_, *record.bodyB_)))
+        {
+            JPH::EstimateCollisionResponse(body1, body2, manifold, estimate, settings);
+        }
+
         // The Jolt normal points from body 1 to body 2
         const Vector3 normal = ToVector3(manifold.mWorldSpaceNormal) * (flipped ? 1.0f : -1.0f);
         for (JPH::uint i = 0; i < manifold.mRelativeContactPointsOn1.size(); ++i)
         {
             const JPH::RVec3 position =
                 flipped ? manifold.GetWorldSpaceContactPointOn1(i) : manifold.GetWorldSpaceContactPointOn2(i);
-            record.contacts_.push_back({ToVector3(position), normal, -manifold.mPenetrationDepth});
+            const float impulse = i < estimate.mContactImpulse.size() ? estimate.mContactImpulse[i] : 0.0f;
+            record.contacts_.push_back({ToVector3(position), normal, -manifold.mPenetrationDepth, impulse});
+        }
+
+        float totalImpulse = 0.0f;
+        if (rolling > 0.0f)
+        {
+            for (const float impulse : estimate.mContactImpulse)
+                totalImpulse += impulse;
         }
 
         const std::lock_guard<std::mutex> lock(mutex_);
+        if (totalImpulse > 0.0f)
+        {
+            rollingRecords_.push_back(
+                {record.bodies_, record.subShapes_, rolling * totalImpulse, manifold.mWorldSpaceNormal});
+        }
         records_.push_back(ea::move(record));
     }
 
     std::mutex mutex_;
     ea::vector<ContactRecord> records_;
+    ea::vector<RollingRecord> rollingRecords_;
 };
 
 void WriteContacts(VectorBuffer& dest, const ea::vector<PhysicsContact>& contacts, float normalSign)
@@ -193,20 +256,8 @@ void WriteContacts(VectorBuffer& dest, const ea::vector<PhysicsContact>& contact
         dest.WriteVector3(contact.position_);
         dest.WriteVector3(contact.normal_ * normalSign);
         dest.WriteFloat(contact.distance_);
-        // shortcut: the impulse is always 0, the listener runs before the solver. Estimate it when a game needs it.
-        dest.WriteFloat(0.0f);
+        dest.WriteFloat(contact.impulse_);
     }
-}
-
-/// Return whether a pair does not send collision events.
-bool IsCollisionEventSkipped(const RigidBody& bodyA, const RigidBody& bodyB)
-{
-    if (bodyA.GetMass() == 0.0f && bodyB.GetMass() == 0.0f)
-        return true;
-    if (bodyA.GetCollisionEventMode() == COLLISION_NEVER || bodyB.GetCollisionEventMode() == COLLISION_NEVER)
-        return true;
-    return bodyA.GetCollisionEventMode() == COLLISION_ACTIVE && bodyB.GetCollisionEventMode() == COLLISION_ACTIVE
-        && !bodyA.IsActive() && !bodyB.IsActive();
 }
 
 /// Jolt debug renderer that sends lines to the Urho3D debug renderer.
@@ -241,6 +292,26 @@ bool IsConvexShape(const JPH::Shape* shape)
     return shape->GetType() == JPH::EShapeType::Convex;
 }
 
+/// Slow the roll of a dynamic body by an angular impulse of limited size.
+void ApplyRollingFriction(JPH::PhysicsSystem& system, const JPH::BodyID& bodyID, float limit, JPH::Vec3Arg normal)
+{
+    JPH::BodyLockWrite lock(system.GetBodyLockInterface(), bodyID);
+    if (!lock.Succeeded() || !lock.GetBody().IsDynamic())
+        return;
+
+    JPH::Body& body = lock.GetBody();
+    // The spin about the contact normal stays, as in the original physics
+    const JPH::Vec3 spin = normal * normal.Dot(body.GetAngularVelocity());
+    const JPH::Vec3 velocity = body.GetAngularVelocity() - spin;
+    const float speed = velocity.Length();
+    if (speed <= 0.0f)
+        return;
+
+    const JPH::Vec3 axis = velocity / speed;
+    const float change = Min(speed, limit * axis.Dot(body.GetInverseInertia().Multiply3x3(axis)));
+    body.SetAngularVelocity(spin + axis * (speed - change));
+}
+
 void ClearResult(PhysicsRaycastResult& result)
 {
     result.position_ = Vector3::ZERO;
@@ -267,6 +338,9 @@ PhysicsRaycastResult MakeRaycastResult(JPH::PhysicsSystem& system, const Ray& ra
         const JPH::Body& body = lock.GetBody();
         result.normal_ = ToVector3(body.GetWorldSpaceSurfaceNormal(hit.mSubShapeID2, rayCast.GetPointOnRay(hit.mFraction)));
         result.body_ = reinterpret_cast<RigidBody*>(body.GetUserData());
+        // The original physics turns the normal of a back face towards the ray
+        if (result.normal_.DotProduct(ray.direction_) > 0.0f)
+            result.normal_ = -result.normal_;
     }
     return result;
 }
@@ -276,30 +350,44 @@ JPH::RayCastSettings MakeRayCastSettings()
     // A ray that starts inside a convex shape does not hit it, as in the original physics.
     JPH::RayCastSettings settings;
     settings.mTreatConvexAsSolid = false;
+    settings.mBackFaceModeTriangles = JPH::EBackFaceMode::CollideWithBackFaces;
     return settings;
 }
 
 void CastShape(JPH::PhysicsSystem& system, PhysicsRaycastResult& result, const JPH::Shape* shape, const Vector3& startPos,
-    const Quaternion& startRot, const Vector3& endPos, unsigned collisionMask, JPH::BodyID ignoredBody = {})
+    const Quaternion& startRot, const Vector3& endPos, const Quaternion& endRot, unsigned collisionMask,
+    JPH::BodyID ignoredBody = {})
 {
-    // shortcut: the cast uses the start rotation only, Jolt does not sweep a rotation. Upgrade if rotating casts are needed.
-    const JPH::RShapeCast shapeCast = JPH::RShapeCast::sFromWorldTransform(shape, JPH::Vec3::sReplicate(1.0f),
-        JPH::RMat44::sRotationTranslation(ToJoltQuat(startRot), ToJoltVec3(startPos)), ToJoltVec3(endPos - startPos));
-    JPH::ClosestHitCollisionCollector<JPH::CastShapeCollector> collector;
+    JPH::ShapeCastSettings settings;
+    settings.mBackFaceModeTriangles = JPH::EBackFaceMode::CollideWithBackFaces;
     const QueryBodyFilter filter(collisionMask, ignoredBody);
-    system.GetNarrowPhaseQuery().CastShape(shapeCast, JPH::ShapeCastSettings(), JPH::RVec3::sZero(), collector, {}, {}, filter);
 
-    if (collector.HadHit())
+    // Jolt does not sweep a rotation. Cast short parts of the path, each with its middle rotation.
+    // shortcut: endRot itself is not tested, so the cast can miss a hit in the last half part. Add a cast if needed.
+    const float angle = 2.0f * Acos(Min(Abs(startRot.DotProduct(endRot)), 1.0f));
+    const int numParts = Clamp(CeilToInt(angle / 10.0f), 1, 16);
+    for (int i = 0; i < numParts; ++i)
     {
-        const JPH::ShapeCastResult& hit = collector.mHit;
-        result.body_ = GetRigidBody(system, hit.mBodyID2);
-        result.position_ = ToVector3(hit.mContactPointOn2);
-        result.normal_ = -ToVector3(hit.mPenetrationAxis.NormalizedOr(JPH::Vec3::sZero()));
-        result.distance_ = hit.mFraction * (endPos - startPos).Length();
-        result.hitFraction_ = hit.mFraction;
+        const Vector3 from = startPos.Lerp(endPos, static_cast<float>(i) / numParts);
+        const Vector3 to = startPos.Lerp(endPos, static_cast<float>(i + 1) / numParts);
+        const Quaternion rotation = startRot.Slerp(endRot, (i + 0.5f) / numParts);
+        const JPH::RShapeCast shapeCast = JPH::RShapeCast::sFromWorldTransform(shape, JPH::Vec3::sReplicate(1.0f),
+            JPH::RMat44::sRotationTranslation(ToJoltQuat(rotation), ToJoltVec3(from)), ToJoltVec3(to - from));
+        JPH::ClosestHitCollisionCollector<JPH::CastShapeCollector> collector;
+        system.GetNarrowPhaseQuery().CastShape(shapeCast, settings, JPH::RVec3::sZero(), collector, {}, {}, filter);
+
+        if (collector.HadHit())
+        {
+            const JPH::ShapeCastResult& hit = collector.mHit;
+            result.body_ = GetRigidBody(system, hit.mBodyID2);
+            result.position_ = ToVector3(hit.mContactPointOn2);
+            result.normal_ = -ToVector3(hit.mPenetrationAxis.NormalizedOr(JPH::Vec3::sZero()));
+            result.hitFraction_ = (i + hit.mFraction) / numParts;
+            result.distance_ = result.hitFraction_ * (endPos - startPos).Length();
+            return;
+        }
     }
-    else
-        ClearResult(result);
+    ClearResult(result);
 }
 
 void CollideShape(JPH::PhysicsSystem& system, ea::vector<RigidBody*>& result, const JPH::Shape* shape, JPH::RMat44Arg centerOfMassTransform,
@@ -307,7 +395,9 @@ void CollideShape(JPH::PhysicsSystem& system, ea::vector<RigidBody*>& result, co
 {
     JPH::AllHitCollisionCollector<JPH::CollideShapeCollector> collector;
     const QueryBodyFilter filter(collisionMask, ignoredBody);
-    system.GetNarrowPhaseQuery().CollideShape(shape, JPH::Vec3::sReplicate(1.0f), centerOfMassTransform, JPH::CollideShapeSettings(),
+    JPH::CollideShapeSettings settings;
+    settings.mBackFaceMode = JPH::EBackFaceMode::CollideWithBackFaces;
+    system.GetNarrowPhaseQuery().CollideShape(shape, JPH::Vec3::sReplicate(1.0f), centerOfMassTransform, settings,
         JPH::RVec3::sZero(), collector, {}, {}, filter);
 
     for (const JPH::CollideShapeResult& hit : collector.mHits)
@@ -377,6 +467,17 @@ struct PhysicsWorld::JoltData
             { return lhs.GetRestitution() * rhs.GetRestitution(); });
 
         system_.SetContactListener(&contactRecorder_);
+
+        // Bodies collide with the back faces of meshes, as in the original physics
+        // shortcut: Jolt CCD ignores back faces, so a fast body with CCD can pass through a back face.
+        system_.SetSimCollideBodyVsBody([](const JPH::Body& body1, const JPH::Body& body2, JPH::Mat44Arg transform1,
+            JPH::Mat44Arg transform2, JPH::CollideShapeSettings& settings, JPH::CollideShapeCollector& collector,
+            const JPH::ShapeFilter& shapeFilter)
+        {
+            settings.mBackFaceMode = JPH::EBackFaceMode::CollideWithBackFaces;
+            JPH::PhysicsSystem::sDefaultSimCollideBodyVsBody(
+                body1, body2, transform1, transform2, settings, collector, shapeFilter);
+        });
     }
 
     JPH::BroadPhaseLayerInterfaceTable broadPhaseLayers_;
@@ -496,6 +597,15 @@ void PhysicsWorld::StepSimulation(unsigned numSteps, float fixedTimeStep, float 
         if (error != JPH::EPhysicsUpdateError::None)
             URHO3D_LOGWARNING("Physics: the Jolt update reports error flags {}", static_cast<unsigned>(error));
 
+        for (const RollingRecord& record : jolt_->contactRecorder_.TakeRolling())
+        {
+            for (const unsigned long long id : {record.bodies_ >> 32, record.bodies_})
+            {
+                ApplyRollingFriction(
+                    jolt_->system_, JPH::BodyID(static_cast<JPH::uint32>(id)), record.limit_, record.normal_);
+            }
+        }
+
         // Sync the nodes after each substep, as in the original physics
         for (RigidBody* body : rigidBodies_)
             body->CaptureSimulationPose();
@@ -540,7 +650,8 @@ void PhysicsWorld::CustomUpdate(
 
 void PhysicsWorld::UpdateCollisions()
 {
-    // shortcut: no operation, Jolt finds contacts only in PhysicsSystem::Update. Upgrade when a caller needs fresh contacts.
+    // Queries see moved bodies with no step, because Jolt updates the broad phase on each move.
+    // shortcut: no new contacts or events, Jolt finds contacts only in PhysicsSystem::Update.
 }
 
 void PhysicsWorld::SetGravity(const Vector3& gravity)
@@ -644,7 +755,8 @@ void PhysicsWorld::SphereCast(PhysicsRaycastResult& result, const Ray& ray, floa
 
     JPH::SphereShape shape(Max(radius, M_EPSILON));
     shape.SetEmbedded();
-    CastShape(jolt_->system_, result, &shape, ray.origin_, Quaternion::IDENTITY, ray.origin_ + maxDistance * ray.direction_, collisionMask);
+    CastShape(jolt_->system_, result, &shape, ray.origin_, Quaternion::IDENTITY,
+        ray.origin_ + maxDistance * ray.direction_, Quaternion::IDENTITY, collisionMask);
 }
 
 void PhysicsWorld::ConvexCast(PhysicsRaycastResult& result, CollisionShape* shape, const Vector3& startPos,
@@ -675,10 +787,11 @@ void PhysicsWorld::ConvexCast(PhysicsRaycastResult& result, CollisionShape* shap
     Vector3 effectiveStartPos = startTransform * shape->GetPosition();
     Vector3 effectiveEndPos = endTransform * shape->GetPosition();
     Quaternion effectiveStartRot = startRot * shape->GetRotation();
+    Quaternion effectiveEndRot = endRot * shape->GetRotation();
 
     URHO3D_PROFILE("PhysicsConvexCast");
     CastShape(jolt_->system_, result, shape->GetCollisionShape(), effectiveStartPos, effectiveStartRot, effectiveEndPos,
-        collisionMask, ignoredBody);
+        effectiveEndRot, collisionMask, ignoredBody);
 }
 
 void PhysicsWorld::ConvexCast(PhysicsRaycastResult& result, const JPH::Shape* shape, const Vector3& startPos,
@@ -699,7 +812,7 @@ void PhysicsWorld::ConvexCast(PhysicsRaycastResult& result, const JPH::Shape* sh
     }
 
     URHO3D_PROFILE("PhysicsConvexCast");
-    CastShape(jolt_->system_, result, shape, startPos, startRot, endPos, collisionMask);
+    CastShape(jolt_->system_, result, shape, startPos, startRot, endPos, endRot, collisionMask);
 }
 
 void PhysicsWorld::GetRigidBodies(ea::vector<RigidBody*>& result, const Sphere& sphere, unsigned collisionMask)

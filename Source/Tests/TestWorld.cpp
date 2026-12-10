@@ -5,12 +5,16 @@
 #include "TestCommon.h"
 
 #include "Urho3D/Physics/CollisionShape.h"
+#include "Urho3D/Physics/KinematicCharacterController.h"
 #include "Urho3D/Physics/RigidBody.h"
 
 #include <Urho3D/IO/MemoryBuffer.h>
 #include <Urho3D/IO/VectorBuffer.h>
 #include <Urho3D/Math/Ray.h>
 #include <Urho3D/Scene/LogicComponent.h>
+
+#include <Jolt/Jolt.h>
+#include <Jolt/Physics/Collision/Shape/BoxShape.h>
 
 #include <catch2/catch_amalgamated.hpp>
 
@@ -273,4 +277,90 @@ TEST_CASE("A LogicComponent receives one FixedUpdate and one FixedPostUpdate for
 
     CHECK(counter->numFixedUpdates_ == 20);
     CHECK(counter->numFixedPostUpdates_ == 20);
+}
+
+TEST_CASE("A ray hits the back face of a mesh with the normal towards the ray", "[world]")
+{
+    auto context = Tests::MakePhysicsTestContext();
+    auto scene = MakeShared<Scene>(context);
+    auto* world = scene->CreateComponent<PhysicsWorld>();
+    RigidBody* floor = Tests::CreateMeshBody(scene,
+        {{-5.0f, 0.0f, -5.0f}, {5.0f, 0.0f, -5.0f}, {-5.0f, 0.0f, 5.0f}, {5.0f, 0.0f, 5.0f}}, {0, 2, 3, 0, 3, 1});
+
+    PhysicsRaycastResult result;
+    world->RaycastSingle(result, Ray(Vector3(1.0f, 5.0f, 0.0f), Vector3::DOWN), 20.0f);
+    REQUIRE(result.body_ == floor);
+    CHECK(result.normal_.Equals(Vector3::UP, 0.01f));
+
+    world->RaycastSingle(result, Ray(Vector3(1.0f, -5.0f, 0.0f), Vector3::UP), 20.0f);
+    REQUIRE(result.body_ == floor);
+    CHECK(result.normal_.Equals(Vector3::DOWN, 0.01f));
+}
+
+TEST_CASE("A ray hits a character with a null body", "[world]")
+{
+    auto context = Tests::MakePhysicsTestContext();
+    auto scene = MakeShared<Scene>(context);
+    auto* world = scene->CreateComponent<PhysicsWorld>();
+    scene->CreateChild("Character")->CreateComponent<KinematicCharacterController>();
+
+    PhysicsRaycastResult result;
+    world->RaycastSingle(result, Ray(Vector3(0.0f, 1.0f, -5.0f), Vector3::FORWARD), 20.0f);
+    CHECK(result.distance_ < 5.0f);
+    CHECK(result.body_ == nullptr);
+}
+
+TEST_CASE("A box inside a closed mesh stays in it", "[world]")
+{
+    auto context = Tests::MakePhysicsTestContext();
+    auto scene = MakeShared<Scene>(context);
+    auto* world = scene->CreateComponent<PhysicsWorld>();
+
+    // The faces point out, so the box touches only back faces
+    ea::vector<Vector3> vertices;
+    for (unsigned i = 0; i < 8; ++i)
+        vertices.push_back(Vector3(i & 1 ? 3.0f : -3.0f, i & 2 ? 3.0f : -3.0f, i & 4 ? 3.0f : -3.0f));
+    Tests::CreateMeshBody(scene, vertices,
+        {0, 2, 3, 0, 3, 1, 4, 5, 7, 4, 7, 6, 0, 1, 5, 0, 5, 4, 2, 6, 7, 2, 7, 3, 0, 4, 6, 0, 6, 2, 1, 3, 7, 1, 7, 5});
+    RigidBody* box = CreateBox(scene, Vector3::ZERO, Vector3::ONE, 1.0f);
+
+    Tests::StepPhysics(world, 180);
+    CHECK(box->GetPosition().y_ == Catch::Approx(-2.5f).margin(0.05f));
+}
+
+TEST_CASE("A rotating convex cast hits a post that the start rotation misses", "[world]")
+{
+    auto context = Tests::MakePhysicsTestContext();
+    auto scene = MakeShared<Scene>(context);
+    auto* world = scene->CreateComponent<PhysicsWorld>();
+    RigidBody* post = CreateBox(scene, Vector3(1.2f, 1.2f, 0.0f), Vector3(0.3f, 0.3f, 0.3f), 0.0f);
+
+    JPH::BoxShape bar(JPH::Vec3(2.0f, 0.1f, 0.1f));
+    bar.SetEmbedded();
+    const Vector3 start(0.0f, 0.0f, -5.0f);
+    const Vector3 end(0.0f, 0.0f, 5.0f);
+
+    PhysicsRaycastResult result;
+    world->ConvexCast(result, &bar, start, Quaternion::IDENTITY, end, Quaternion::IDENTITY);
+    CHECK(result.body_ == nullptr);
+
+    world->ConvexCast(result, &bar, start, Quaternion::IDENTITY, end, Quaternion(90.0f, Vector3::FORWARD));
+    CHECK(result.body_ == post);
+    CHECK(result.hitFraction_ == Catch::Approx(0.48f).margin(0.05f));
+    CHECK(result.distance_ == Catch::Approx(result.hitFraction_ * 10.0f));
+}
+
+TEST_CASE("A ray hits a moved body after UpdateCollisions with no step", "[world]")
+{
+    auto context = Tests::MakePhysicsTestContext();
+    auto scene = MakeShared<Scene>(context);
+    auto* world = scene->CreateComponent<PhysicsWorld>();
+    RigidBody* box = CreateBox(scene, Vector3::ZERO, Vector3::ONE, 0.0f);
+
+    box->GetNode()->SetWorldPosition(Vector3(20.0f, 0.0f, 0.0f));
+    world->UpdateCollisions();
+
+    PhysicsRaycastResult result;
+    world->RaycastSingle(result, Ray(Vector3(20.0f, 5.0f, 0.0f), Vector3::DOWN), 10.0f);
+    CHECK(result.body_ == box);
 }

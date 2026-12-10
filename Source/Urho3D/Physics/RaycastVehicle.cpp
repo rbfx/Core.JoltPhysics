@@ -202,6 +202,7 @@ struct RaycastVehicleData
         const JPH::RRayCast ray(ToJoltVec3(data.hardPoint_), ToJoltVec3(data.direction_ * rayLength));
         JPH::RayCastSettings settings;
         settings.mTreatConvexAsSolid = false;
+        settings.mBackFaceModeTriangles = JPH::EBackFaceMode::CollideWithBackFaces;
         JPH::ClosestHitCollisionCollector<JPH::CastRayCollector> collector;
         system.GetNarrowPhaseQuery().CastRay(ray, settings, collector, {}, {}, WheelRayFilter(chassis.GetID()));
 
@@ -215,6 +216,9 @@ struct RaycastVehicleData
                 data.contactPoint_ = ToVector3(point);
                 data.contactNormal_ =
                     ToVector3(lock.GetBody().GetWorldSpaceSurfaceNormal(collector.mHit.mSubShapeID2, point));
+                // The original physics turns the normal of a back face towards the ray
+                if (data.contactNormal_.DotProduct(data.direction_) > 0.0f)
+                    data.contactNormal_ = -data.contactNormal_;
             }
         }
 

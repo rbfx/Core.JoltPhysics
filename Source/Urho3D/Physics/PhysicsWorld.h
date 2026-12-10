@@ -88,6 +88,8 @@ struct PhysicsContact
     Vector3 normal_;
     /// Distance between the surfaces, negative when they penetrate.
     float distance_{};
+    /// Estimated normal impulse. It is 0 for triggers.
+    float impulse_{};
 };
 
 /// Two bodies that are in contact.

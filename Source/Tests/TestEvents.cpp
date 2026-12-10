@@ -255,3 +255,76 @@ TEST_CASE("A body with all axes locked touches a static body", "[events]")
     Tests::StepPhysics(world, 2);
     CHECK(log.Count("start") == 1);
 }
+
+TEST_CASE("A falling box reports its contact impulse", "[events]")
+{
+    auto context = Tests::MakePhysicsTestContext();
+    auto scene = MakeShared<Scene>(context);
+    auto* world = scene->CreateComponent<PhysicsWorld>();
+    world->SetGravity(Vector3::ZERO);
+
+    CreateBox(scene, "Ground", Vector3::ZERO, Vector3(10.0f, 1.0f, 10.0f), 0.0f);
+    RigidBody* box = CreateBox(scene, "Box", Vector3(0.0f, 1.05f, 0.0f), Vector3::ONE, 1.0f);
+    box->SetLinearVelocity(Vector3(0.0f, -5.0f, 0.0f));
+
+    EventLog receiver(context, world);
+    ea::vector<float> impulses;
+    receiver.SubscribeToEvent(world, E_PHYSICSCOLLISIONSTART, [&impulses](VariantMap& data)
+    {
+        MemoryBuffer contacts(data[PhysicsCollision::P_CONTACTS].GetBuffer());
+        float total = 0.0f;
+        while (!contacts.IsEof())
+        {
+            contacts.ReadVector3();
+            contacts.ReadVector3();
+            contacts.ReadFloat();
+            total += contacts.ReadFloat();
+        }
+        impulses.push_back(total);
+    });
+
+    Tests::StepPhysics(world, 5);
+    REQUIRE(!impulses.empty());
+    CHECK(impulses[0] == Catch::Approx(5.0f).margin(0.5f));
+}
+
+/// Roll a ball on a floor with the same rolling friction and return its final speed.
+static float RollBall(float rollingFriction)
+{
+    auto context = Tests::MakePhysicsTestContext();
+    auto scene = MakeShared<Scene>(context);
+    auto* world = scene->CreateComponent<PhysicsWorld>();
+
+    RigidBody* floor = CreateBox(scene, "Floor", Vector3::ZERO, Vector3(200.0f, 1.0f, 10.0f), 0.0f);
+    RigidBody* ball = CreateBox(scene, "Ball", Vector3(0.0f, 1.0f, 0.0f), Vector3::ONE, 1.0f);
+    ball->GetNode()->GetComponent<CollisionShape>()->SetSphere(1.0f);
+    for (RigidBody* body : {floor, ball})
+        body->SetRollingFriction(rollingFriction);
+    ball->SetLinearVelocity(Vector3(3.0f, 0.0f, 0.0f));
+
+    Tests::StepPhysics(world, 600);
+    return ball->GetLinearVelocity().Length();
+}
+
+TEST_CASE("Rolling friction keeps the spin about the contact normal", "[events]")
+{
+    auto context = Tests::MakePhysicsTestContext();
+    auto scene = MakeShared<Scene>(context);
+    auto* world = scene->CreateComponent<PhysicsWorld>();
+
+    RigidBody* floor = CreateBox(scene, "Floor", Vector3::ZERO, Vector3(10.0f, 1.0f, 10.0f), 0.0f);
+    RigidBody* ball = CreateBox(scene, "Ball", Vector3(0.0f, 1.0f, 0.0f), Vector3::ONE, 1.0f);
+    ball->GetNode()->GetComponent<CollisionShape>()->SetSphere(1.0f);
+    floor->SetRollingFriction(0.2f);
+    ball->SetRollingFriction(0.2f);
+    ball->SetAngularVelocity(Vector3(0.0f, 5.0f, 0.0f));
+
+    Tests::StepPhysics(world, 120);
+    CHECK(ball->GetAngularVelocity().y_ == Catch::Approx(5.0f).margin(0.1f));
+}
+
+TEST_CASE("Rolling friction stops a rolling ball", "[events]")
+{
+    CHECK(RollBall(0.2f) < 0.05f);
+    CHECK(RollBall(0.0f) > 1.0f);
+}

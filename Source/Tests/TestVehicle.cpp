@@ -164,3 +164,16 @@ TEST_CASE("A vehicle keeps its wheels and attributes through XML", "[vehicle]")
     Tests::StepPhysics(scene->GetComponent<PhysicsWorld>(), 120);
     CHECK(vehicle->GetWheel(0)->IsInContact());
 }
+
+TEST_CASE("A vehicle stands on a mesh with reversed winding", "[vehicle]")
+{
+    Car car;
+    car.scene_->GetChild("Ground")->Remove();
+    // The faces point down, so the wheel rays hit back faces
+    Tests::CreateMeshBody(car.scene_,
+        {{-5.0f, 0.0f, -5.0f}, {5.0f, 0.0f, -5.0f}, {-5.0f, 0.0f, 5.0f}, {5.0f, 0.0f, 5.0f}}, {0, 3, 2, 0, 1, 3});
+
+    car.Step(180);
+    // The chassis stays above its half height, so the suspension holds it
+    CHECK(car.GetPosition().y_ > 0.7f);
+}
