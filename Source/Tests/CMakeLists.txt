@@ -1,0 +1,9 @@
+# Copyright (c) 2026 the rbfx project.
+# This work is licensed under the terms of the MIT license.
+# For a copy, see <https://opensource.org/licenses/MIT> or the accompanying LICENSE file.
+
+add_executable (Tests.Jolt TestMain.cpp TestJolt.cpp)
+target_link_libraries (Tests.Jolt PRIVATE Plugin.Jolt catch2)
+target_compile_features (Tests.Jolt PRIVATE cxx_std_17)
+
+add_test (NAME Tests.Jolt COMMAND Tests.Jolt)

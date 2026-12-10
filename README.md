@@ -12,3 +12,9 @@ cmake --build --preset linux-gcc-x64-dll-release
 ```
 
 See `CMakePresets.json` for all presets.
+
+For an SDK that has only the `RelWithDebInfo` configuration (the SDK must have `URHO3D_TESTING=ON` for the tests):
+
+```bash
+cmake -S . -B cmake-build/dev -G "Ninja Multi-Config" -DCMAKE_PREFIX_PATH=/path/to/rbfx/sdk -DCMAKE_CONFIGURATION_TYPES=RelWithDebInfo -DBUILD_SHARED_LIBS=ON && cmake --build cmake-build/dev --config RelWithDebInfo
+```

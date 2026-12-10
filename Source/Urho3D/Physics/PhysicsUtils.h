@@ -10,30 +10,31 @@
 #include "Urho3D/Math/Quaternion.h"
 #include "Urho3D/Math/Vector3.h"
 
-#include <Bullet/LinearMath/btVector3.h>
-#include <Bullet/LinearMath/btQuaternion.h>
+#include <Jolt/Jolt.h>
+#include <Jolt/Math/Quat.h>
+#include <Jolt/Math/Vec3.h>
 
 namespace Urho3D
 {
 
-inline btVector3 ToBtVector3(const Vector3& vector)
+inline JPH::Vec3 ToJoltVec3(const Vector3& vector)
 {
-    return btVector3(vector.x_, vector.y_, vector.z_);
+    return JPH::Vec3(vector.x_, vector.y_, vector.z_);
 }
 
-inline btQuaternion ToBtQuaternion(const Quaternion& quaternion)
+inline JPH::Quat ToJoltQuat(const Quaternion& quaternion)
 {
-    return btQuaternion(quaternion.x_, quaternion.y_, quaternion.z_, quaternion.w_);
+    return JPH::Quat(quaternion.x_, quaternion.y_, quaternion.z_, quaternion.w_);
 }
 
-inline Vector3 ToVector3(const btVector3& vector)
+inline Vector3 ToVector3(JPH::Vec3 vector)
 {
-    return Vector3(vector.x(), vector.y(), vector.z());
+    return Vector3(vector.GetX(), vector.GetY(), vector.GetZ());
 }
 
-inline Quaternion ToQuaternion(const btQuaternion& quaternion)
+inline Quaternion ToQuaternion(JPH::Quat quaternion)
 {
-    return Quaternion(quaternion.w(), quaternion.x(), quaternion.y(), quaternion.z());
+    return Quaternion(quaternion.GetW(), quaternion.GetX(), quaternion.GetY(), quaternion.GetZ());
 }
 
 inline bool HasWorldScaleChanged(const Vector3& oldWorldScale, const Vector3& newWorldScale)
