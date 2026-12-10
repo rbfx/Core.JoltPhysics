@@ -172,8 +172,9 @@ protected:
 private:
     /// Create the constraint.
     void CreateConstraint();
-    /// Apply high and low constraint limits.
-    void ApplyLimits();
+    void ReleaseJoint();
+    void ActivateBodies();
+    void InvalidateContacts();
     /// Adjust other body position.
     void AdjustOtherBodyPosition();
     /// Mark constraint dirty.
@@ -219,6 +220,10 @@ private:
     bool framesDirty_;
     /// Constraint creation retry flag if attributes initially set without scene.
     bool retryCreation_;
+    /// Whether the constraint is registered in its bodies. The Jolt constraint exists only while both are in the world.
+    bool created_{};
+    /// Body pair with disabled collision, or 0.
+    unsigned long long disabledPair_{};
 };
 
 }

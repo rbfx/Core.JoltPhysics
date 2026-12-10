@@ -162,6 +162,9 @@ public:
     /// Return Jolt body.
     JPH::Body* GetBody() const { return body_; }
 
+    /// Return whether the body is in the physics world.
+    bool IsInWorld() const { return inWorld_; }
+
     /// Return Jolt root collision shape of the body.
     const JPH::Shape* GetCompoundShape() const { return compoundShape_; }
 

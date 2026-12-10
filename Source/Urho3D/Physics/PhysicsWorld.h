@@ -246,6 +246,8 @@ public:
     void AddConstraint(Constraint* constraint);
     /// Remove a constraint. Called by Constraint.
     void RemoveConstraint(Constraint* constraint);
+    /// Disable or restore collision of a body pair, see MakeBodyPairKey(). Calls are counted. Do not call during Update().
+    void SetBodyPairDisabled(unsigned long long bodyPair, bool disabled);
     /// Add a delayed world transform assignment. Called by RigidBody.
     void AddDelayedWorldTransform(const DelayedWorldTransform& transform);
     /// Add debug geometry to the debug renderer.

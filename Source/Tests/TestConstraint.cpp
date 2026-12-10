@@ -4,16 +4,227 @@
 
 #include "TestCommon.h"
 
+#include "Urho3D/Physics/CollisionShape.h"
 #include "Urho3D/Physics/Constraint.h"
+#include "Urho3D/Physics/RigidBody.h"
+
+#include <Urho3D/IO/VectorBuffer.h>
 
 #include <catch2/catch_amalgamated.hpp>
 
 using namespace Urho3D;
 
-TEST_CASE("A Constraint component is created", "[constraint]")
+namespace
+{
+
+RigidBody* CreateBox(Scene* scene, const char* name, const Vector3& position, float mass)
+{
+    Node* node = scene->CreateChild(name);
+    node->SetPosition(position);
+    auto* body = node->CreateComponent<RigidBody>();
+    node->CreateComponent<CollisionShape>()->SetBox(Vector3::ONE);
+    body->SetMass(mass);
+    return body;
+}
+
+/// Static anchor at the origin and a dynamic box, with gravity off and the pivot at the given world position.
+struct Joint
+{
+    Joint(ConstraintType type, const Vector3& ownPosition, const Vector3& pivot)
+        : context_(Tests::MakePhysicsTestContext())
+        , scene_(MakeShared<Scene>(context_))
+        , world_(scene_->CreateComponent<PhysicsWorld>())
+    {
+        world_->SetGravity(Vector3::ZERO);
+        world_->SetInterpolation(false);
+        other_ = CreateBox(scene_, "Other", Vector3::ZERO, 0.0f);
+        own_ = CreateBox(scene_, "Own", ownPosition, 1.0f);
+        constraint_ = own_->GetNode()->CreateComponent<Constraint>();
+        constraint_->SetConstraintType(type);
+        constraint_->SetOtherBody(other_);
+        constraint_->SetPosition(pivot - ownPosition);
+        constraint_->SetOtherPosition(pivot);
+    }
+
+    /// Push the own body for 150 steps and call the check after each step.
+    template <class T> void Push(const Vector3& linear, const Vector3& angular, T check)
+    {
+        for (unsigned i = 0; i < 150; ++i)
+        {
+            own_->SetLinearVelocity(linear);
+            own_->SetAngularVelocity(angular);
+            Tests::StepPhysics(world_, 1);
+            check();
+        }
+    }
+
+    Quaternion Rotation() const { return own_->GetNode()->GetWorldRotation(); }
+    Vector3 Position() const { return own_->GetNode()->GetWorldPosition(); }
+
+    SharedPtr<Context> context_;
+    SharedPtr<Scene> scene_;
+    PhysicsWorld* world_{};
+    RigidBody* own_{};
+    RigidBody* other_{};
+    Constraint* constraint_{};
+};
+
+} // namespace
+
+TEST_CASE("A point constraint keeps the pivot", "[constraint]")
+{
+    Joint joint(CONSTRAINT_POINT, Vector3(2.0f, 0.0f, 0.0f), Vector3(1.0f, 0.0f, 0.0f));
+    joint.world_->SetGravity(Vector3(0.0f, -9.81f, 0.0f));
+    REQUIRE(joint.constraint_->GetConstraint());
+
+    for (unsigned i = 0; i < 300; ++i)
+    {
+        Tests::StepPhysics(joint.world_, 1);
+        const Vector3 pivot = joint.Position() + joint.Rotation() * Vector3(-1.0f, 0.0f, 0.0f);
+        REQUIRE((pivot - Vector3(1.0f, 0.0f, 0.0f)).Length() < 0.1f);
+        REQUIRE((joint.constraint_->GetWorldPosition() - pivot).Length() < 0.01f);
+    }
+    CHECK(joint.Position().y_ < -0.1f);
+}
+
+TEST_CASE("A hinge constraint keeps asymmetric limits", "[constraint]")
+{
+    Joint joint(CONSTRAINT_HINGE, Vector3(2.0f, 0.0f, 0.0f), Vector3(1.0f, 0.0f, 0.0f));
+    joint.constraint_->SetLowLimit(Vector2(10.0f, 0.0f));
+    joint.constraint_->SetHighLimit(Vector2(45.0f, 0.0f));
+
+    joint.Push(Vector3::ZERO, Vector3(0.0f, 0.0f, 3.0f), [&] { REQUIRE(joint.Rotation().RollAngle() < 49.0f); });
+    CHECK(joint.Rotation().RollAngle() == Catch::Approx(45.0f).margin(3.0f));
+    joint.Push(Vector3::ZERO, Vector3(0.0f, 0.0f, -3.0f), [&] { REQUIRE(joint.Rotation().RollAngle() > 6.0f); });
+    CHECK(joint.Rotation().RollAngle() == Catch::Approx(10.0f).margin(3.0f));
+}
+
+TEST_CASE("A slider constraint keeps asymmetric limits", "[constraint]")
+{
+    Joint joint(CONSTRAINT_SLIDER, Vector3(3.0f, 0.0f, 0.0f), Vector3(3.0f, 0.0f, 0.0f));
+    joint.constraint_->SetLowLimit(Vector2(-1.0f, -10.0f));
+    joint.constraint_->SetHighLimit(Vector2(2.0f, 30.0f));
+
+    const auto check = [&]
+    {
+        REQUIRE(joint.Position().x_ > 1.9f);
+        REQUIRE(joint.Position().x_ < 5.1f);
+        REQUIRE(Abs(joint.Position().y_) < 0.1f);
+        REQUIRE(joint.Rotation().PitchAngle() > -34.0f);
+        REQUIRE(joint.Rotation().PitchAngle() < 14.0f);
+    };
+    joint.Push(Vector3(3.0f, 1.0f, 0.0f), Vector3(3.0f, 0.0f, 0.0f), check);
+    CHECK(joint.Position().x_ == Catch::Approx(5.0f).margin(0.1f));
+    CHECK(joint.Rotation().PitchAngle() == Catch::Approx(10.0f).margin(3.0f));
+    joint.Push(Vector3(-3.0f, 0.0f, 0.0f), Vector3(-3.0f, 0.0f, 0.0f), check);
+    CHECK(joint.Position().x_ == Catch::Approx(2.0f).margin(0.1f));
+    CHECK(joint.Rotation().PitchAngle() == Catch::Approx(-30.0f).margin(3.0f));
+}
+
+TEST_CASE("A cone twist constraint keeps the twist and swing limits", "[constraint]")
+{
+    Joint joint(CONSTRAINT_CONETWIST, Vector3(2.0f, 0.0f, 0.0f), Vector3(1.0f, 0.0f, 0.0f));
+    joint.constraint_->SetHighLimit(Vector2(30.0f, 20.0f));
+
+    joint.Push(Vector3::ZERO, Vector3(3.0f, 0.0f, 0.0f), [&] { REQUIRE(Abs(joint.Rotation().PitchAngle()) < 34.0f); });
+    CHECK(joint.Rotation().PitchAngle() == Catch::Approx(30.0f).margin(3.0f));
+
+    const auto swing = [&] { return (joint.Rotation() * Vector3::RIGHT).Angle(Vector3::RIGHT); };
+    joint.Push(Vector3::ZERO, Vector3(0.0f, 0.0f, 3.0f), [&] { REQUIRE(swing() < 24.0f); });
+    CHECK(swing() == Catch::Approx(20.0f).margin(3.0f));
+}
+
+TEST_CASE("Disable collision stops the contacts of the constrained bodies", "[constraint]")
 {
     auto context = Tests::MakePhysicsTestContext();
     auto scene = MakeShared<Scene>(context);
-    Node* node = scene->CreateChild("Node");
-    CHECK(node->CreateComponent<Constraint>() != nullptr);
+    auto* world = scene->CreateComponent<PhysicsWorld>();
+    RigidBody* ground = CreateBox(scene, "Ground", Vector3::ZERO, 0.0f);
+    RigidBody* box = CreateBox(scene, "Box", Vector3(0.0f, 2.0f, 0.0f), 1.0f);
+
+    auto* constraint = box->GetNode()->CreateComponent<Constraint>();
+    constraint->SetConstraintType(CONSTRAINT_SLIDER);
+    constraint->SetOtherBody(ground);
+    constraint->SetAxis(Vector3::UP);
+    constraint->SetOtherAxis(Vector3::UP);
+    constraint->SetOtherPosition(Vector3(0.0f, 2.0f, 0.0f));
+    constraint->SetLowLimit(Vector2(-5.0f, 0.0f));
+    constraint->SetHighLimit(Vector2(5.0f, 0.0f));
+
+    Tests::StepPhysics(world, 120);
+    CHECK(box->GetNode()->GetWorldPosition().y_ == Catch::Approx(1.0f).margin(0.1f));
+
+    // The box rests on the ground and sleeps: the change must wake it
+    constraint->SetDisableCollision(true);
+    Tests::StepPhysics(world, 120);
+    CHECK(box->GetNode()->GetWorldPosition().y_ < -2.5f);
+}
+
+TEST_CASE("Removal of constrained objects is safe", "[constraint]")
+{
+    Joint joint(CONSTRAINT_HINGE, Vector3(2.0f, 0.0f, 0.0f), Vector3(1.0f, 0.0f, 0.0f));
+    joint.constraint_->SetDisableCollision(true);
+    SharedPtr<Constraint> constraint(joint.constraint_);
+
+    // A body that leaves the world has no Jolt constraint, a body that returns gets it again
+    joint.own_->SetMass(2.0f);
+    CHECK(constraint->GetConstraint());
+    joint.other_->SetEnabled(false);
+    CHECK_FALSE(constraint->GetConstraint());
+    Tests::StepPhysics(joint.world_, 10);
+    joint.other_->SetEnabled(true);
+    CHECK(constraint->GetConstraint());
+    constraint->SetEnabled(false);
+    constraint->SetEnabled(true);
+
+    SECTION("own body")
+    {
+        joint.own_->Remove();
+        CHECK_FALSE(constraint->GetConstraint());
+    }
+    SECTION("other body")
+    {
+        joint.other_->GetNode()->Remove();
+        CHECK_FALSE(constraint->GetConstraint());
+        joint.own_->SetMass(3.0f);
+    }
+    SECTION("constraint")
+    {
+        constraint->Remove();
+        CHECK_FALSE(constraint->GetConstraint());
+    }
+    SECTION("world")
+    {
+        joint.world_->Remove();
+        CHECK_FALSE(constraint->GetConstraint());
+        return;
+    }
+    SECTION("scene")
+    {
+        joint.scene_.Reset();
+        CHECK_FALSE(constraint->GetConstraint());
+        return;
+    }
+    Tests::StepPhysics(joint.world_, 10);
+}
+
+TEST_CASE("A constraint is loaded from XML", "[constraint]")
+{
+    Joint joint(CONSTRAINT_HINGE, Vector3(2.0f, 0.0f, 0.0f), Vector3(1.0f, 0.0f, 0.0f));
+    joint.constraint_->SetHighLimit(Vector2(45.0f, 0.0f));
+    VectorBuffer buffer;
+    REQUIRE(joint.scene_->SaveXML(buffer));
+    buffer.Seek(0);
+
+    auto scene = MakeShared<Scene>(joint.context_);
+    REQUIRE(scene->LoadXML(buffer));
+    auto* constraint = scene->GetChild("Own")->GetComponent<Constraint>();
+    REQUIRE(constraint);
+    CHECK(constraint->GetOtherBody() == scene->GetChild("Other")->GetComponent<RigidBody>());
+    CHECK(constraint->GetConstraint());
+
+    constraint->GetOwnBody()->SetAngularVelocity(Vector3(0.0f, 0.0f, 3.0f));
+    Tests::StepPhysics(scene->GetComponent<PhysicsWorld>(), 150);
+    CHECK(scene->GetChild("Own")->GetWorldRotation().RollAngle() == Catch::Approx(45.0f).margin(3.0f));
+    CHECK(constraint->GetWorldPosition().Equals(Vector3(1.0f, 0.0f, 0.0f), 0.05f));
 }

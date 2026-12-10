@@ -115,6 +115,18 @@ struct ContactRecord
 class ContactRecorder : public JPH::ContactListener
 {
 public:
+    JPH::ValidateResult OnContactValidate(const JPH::Body& body1, const JPH::Body& body2, JPH::RVec3Arg baseOffset,
+        const JPH::CollideShapeResult& collisionResult) override
+    {
+        // Job threads only read here, the main thread changes the map between the updates
+        return disabledPairs_.contains(MakeBodyPairKey(body1.GetID(), body2.GetID()))
+            ? JPH::ValidateResult::RejectAllContactsForThisBodyPair
+            : JPH::ValidateResult::AcceptAllContactsForThisBodyPair;
+    }
+
+    /// Body pairs with disabled collision and the number of constraints that disable each one.
+    ea::unordered_map<unsigned long long, unsigned> disabledPairs_;
+
     void OnContactAdded(const JPH::Body& body1, const JPH::Body& body2, const JPH::ContactManifold& manifold,
         JPH::ContactSettings& settings) override
     {
@@ -318,6 +330,13 @@ void DrawDebugShape(DebugRenderer* debug, const JPH::Shape* shape, const Vector3
         ToJoltVec3(position + rotation * ToVector3(shape->GetCenterOfMass())));
     shape->Draw(&GetJoltDebugRenderer(debug, depthTest), centerOfMassTransform, JPH::Vec3::sReplicate(1.0f),
         JPH::Color(color.ToUInt()), false, true);
+}
+
+void DrawDebugConstraint(DebugRenderer* debug, const JPH::Constraint* constraint, bool depthTest)
+{
+    JPH::DebugRenderer& renderer = GetJoltDebugRenderer(debug, depthTest);
+    constraint->DrawConstraint(&renderer);
+    constraint->DrawConstraintLimits(&renderer);
 }
 
 void InitializeJolt()
@@ -1012,6 +1031,15 @@ void PhysicsWorld::AddConstraint(Constraint* constraint)
 void PhysicsWorld::RemoveConstraint(Constraint* constraint)
 {
     constraints_.erase_first(constraint);
+}
+
+void PhysicsWorld::SetBodyPairDisabled(unsigned long long bodyPair, bool disabled)
+{
+    auto& pairs = jolt_->contactRecorder_.disabledPairs_;
+    if (disabled)
+        ++pairs[bodyPair];
+    else if (auto i = pairs.find(bodyPair); i != pairs.end() && --i->second == 0)
+        pairs.erase(i);
 }
 
 void PhysicsWorld::AddDelayedWorldTransform(const DelayedWorldTransform& transform)

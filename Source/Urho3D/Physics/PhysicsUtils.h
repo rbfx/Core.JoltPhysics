@@ -13,10 +13,12 @@
 #include <Jolt/Jolt.h>
 #include <Jolt/Math/Quat.h>
 #include <Jolt/Math/Vec3.h>
+#include <Jolt/Physics/Body/BodyID.h>
 #include <Jolt/Physics/Collision/ObjectLayer.h>
 
 namespace JPH
 {
+class Constraint;
 class Shape;
 }
 
@@ -32,6 +34,17 @@ static constexpr JPH::ObjectLayer OBJECT_LAYER_STATIC = 0;
 static constexpr JPH::ObjectLayer OBJECT_LAYER_MOVING = 1;
 /// Number of Jolt object layers.
 static constexpr unsigned NUM_OBJECT_LAYERS = 2;
+
+/// Draw a Jolt constraint and its limits as debug geometry.
+void DrawDebugConstraint(DebugRenderer* debug, const JPH::Constraint* constraint, bool depthTest);
+
+/// Return the key of a body pair. The order of the bodies does not matter.
+inline unsigned long long MakeBodyPairKey(JPH::BodyID lhs, JPH::BodyID rhs)
+{
+    const unsigned a = lhs.GetIndexAndSequenceNumber();
+    const unsigned b = rhs.GetIndexAndSequenceNumber();
+    return static_cast<unsigned long long>(a < b ? a : b) << 32 | (a < b ? b : a);
+}
 
 /// Draw a Jolt shape as debug geometry. Position and rotation give the shape origin in world space.
 void DrawDebugShape(DebugRenderer* debug, const JPH::Shape* shape, const Vector3& position, const Quaternion& rotation,

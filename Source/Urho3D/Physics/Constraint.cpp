@@ -13,6 +13,14 @@
 #include "Urho3D/Physics/RigidBody.h"
 #include "Urho3D/Scene/Scene.h"
 
+#include <Jolt/Physics/Body/Body.h>
+#include <Jolt/Physics/Body/BodyInterface.h>
+#include <Jolt/Physics/Constraints/HingeConstraint.h>
+#include <Jolt/Physics/Constraints/PointConstraint.h>
+#include <Jolt/Physics/Constraints/SixDOFConstraint.h>
+#include <Jolt/Physics/Constraints/SwingTwistConstraint.h>
+#include <Jolt/Physics/PhysicsSystem.h>
+
 namespace Urho3D
 {
 
@@ -98,7 +106,11 @@ void Constraint::ApplyAttributes()
 
 void Constraint::OnSetEnabled()
 {
-    // stub: a later step enables or disables the Jolt constraint.
+    if (!constraint_)
+        return;
+
+    constraint_->SetEnabled(IsEnabledEffective());
+    ActivateBodies();
 }
 
 void Constraint::GetDependencyNodes(ea::vector<Node*>& dest)
@@ -109,7 +121,8 @@ void Constraint::GetDependencyNodes(ea::vector<Node*>& dest)
 
 void Constraint::DrawDebugGeometry(DebugRenderer* debug, bool depthTest)
 {
-    // stub: a later step draws the Jolt constraint.
+    if (debug && constraint_)
+        DrawDebugConstraint(debug, constraint_, depthTest);
 }
 
 void Constraint::SetConstraintType(ConstraintType type)
@@ -218,8 +231,21 @@ void Constraint::SetOtherAxis(const Vector3& axis)
 
 void Constraint::SetWorldPosition(const Vector3& position)
 {
-    // stub: a later step calculates the frames from the Jolt bodies.
-    URHO3D_LOGWARNING("Constraint not created, world position could not be stored");
+    if (!created_ || !ownBody_ || !node_)
+    {
+        URHO3D_LOGWARNING("Constraint not created, world position could not be stored");
+        return;
+    }
+
+    position_ = ownBody_->GetRotation().Inverse() * (position - ownBody_->GetPosition()) / cachedWorldScale_;
+    if (otherBody_ && otherBody_->GetNode())
+    {
+        otherPosition_ = otherBody_->GetRotation().Inverse() * (position - otherBody_->GetPosition())
+            / otherBody_->GetNode()->GetWorldScale();
+    }
+    else
+        otherPosition_ = position;
+    ApplyFrames();
 }
 
 void Constraint::SetHighLimit(const Vector2& limit)
@@ -227,7 +253,7 @@ void Constraint::SetHighLimit(const Vector2& limit)
     if (limit != highLimit_)
     {
         highLimit_ = limit;
-        ApplyLimits();
+        ApplyFrames();
     }
 }
 
@@ -236,7 +262,7 @@ void Constraint::SetLowLimit(const Vector2& limit)
     if (limit != lowLimit_)
     {
         lowLimit_ = limit;
-        ApplyLimits();
+        ApplyFrames();
     }
 }
 
@@ -247,7 +273,6 @@ void Constraint::SetERP(float erp)
     if (erp != erp_)
     {
         erp_ = erp;
-        ApplyLimits();
     }
 }
 
@@ -258,7 +283,6 @@ void Constraint::SetCFM(float cfm)
     if (cfm != cfm_)
     {
         cfm_ = cfm;
-        ApplyLimits();
     }
 }
 
@@ -273,25 +297,185 @@ void Constraint::SetDisableCollision(bool disable)
 
 Vector3 Constraint::GetWorldPosition() const
 {
-    // stub: a later step reads the position from the Jolt bodies.
-    return Vector3::ZERO;
+    if (!created_ || !ownBody_)
+        return Vector3::ZERO;
+
+    return ownBody_->GetPosition() + ownBody_->GetRotation() * (position_ * cachedWorldScale_);
 }
 
 void Constraint::ReleaseConstraint()
 {
+    ReleaseJoint();
+    created_ = false;
+
     if (ownBody_)
         ownBody_->RemoveConstraint(this);
     if (otherBody_)
         otherBody_->RemoveConstraint(this);
 }
 
-void Constraint::ApplyFrames()
+void Constraint::ReleaseJoint()
 {
-    if (!node_)
+    if (!constraint_)
         return;
 
-    // stub: a later step applies the frames to the Jolt constraint.
+    // An expired world has released all constraints in its destructor
+    if (physicsWorld_)
+    {
+        physicsWorld_->GetWorld()->RemoveConstraint(constraint_);
+        if (disabledPair_)
+        {
+            physicsWorld_->SetBodyPairDisabled(disabledPair_, false);
+            InvalidateContacts();
+        }
+    }
+
+    constraint_ = nullptr;
+    disabledPair_ = 0;
+    ActivateBodies();
+}
+
+void Constraint::ActivateBodies()
+{
+    if (ownBody_)
+        ownBody_->Activate();
+    if (otherBody_)
+        otherBody_->Activate();
+}
+
+void Constraint::InvalidateContacts()
+{
+    // Jolt reuses cached contacts and does not validate them again
+    JPH::BodyInterface& bodyInterface = physicsWorld_->GetWorld()->GetBodyInterface();
+    for (RigidBody* body : {ownBody_.Get(), otherBody_.Get()})
+    {
+        if (body && body->IsInWorld())
+            bodyInterface.InvalidateContactCache(body->GetBody()->GetID());
+    }
+}
+
+void Constraint::ApplyFrames()
+{
+    // Jolt constraints are cheap and keep no state in local space, so every change builds a new one
+    ReleaseJoint();
+
+    if (!created_ || !node_ || !physicsWorld_ || !ownBody_ || !ownBody_->IsInWorld())
+        return;
+    if (otherBody_ && (otherBody_ == ownBody_ || !otherBody_->IsInWorld() || !otherBody_->GetNode()))
+        return;
+
     cachedWorldScale_ = node_->GetWorldScale();
+
+    // Body 1 is the other body and body 2 is the own body. Jolt then measures the own body relative to the other one.
+    JPH::Body& body1 = otherBody_ ? *otherBody_->GetBody() : JPH::Body::sFixedToWorld;
+    JPH::Body& body2 = *ownBody_->GetBody();
+
+    const JPH::Vec3 position1 = ToJoltVec3(otherBody_
+        ? otherPosition_ * otherBody_->GetNode()->GetWorldScale() - otherBody_->GetCenterOfMass()
+        : otherPosition_);
+    const JPH::Vec3 position2 = ToJoltVec3(position_ * cachedWorldScale_ - ownBody_->GetCenterOfMass());
+    const auto axis1 = [this](const Vector3& axis) { return ToJoltVec3(otherRotation_.Normalized() * axis); };
+    const auto axis2 = [this](const Vector3& axis) { return ToJoltVec3(rotation_.Normalized() * axis); };
+
+    // shortcut: ERP and CFM are stored only, Jolt has no equivalent. Map them to limit springs if a game needs it.
+    switch (constraintType_)
+    {
+    case CONSTRAINT_POINT:
+        {
+            JPH::PointConstraintSettings settings;
+            settings.mSpace = JPH::EConstraintSpace::LocalToBodyCOM;
+            settings.mPoint1 = JPH::RVec3(position1);
+            settings.mPoint2 = JPH::RVec3(position2);
+            constraint_ = settings.Create(body1, body2);
+        }
+        break;
+
+    case CONSTRAINT_HINGE:
+        {
+            // Jolt limits must contain 0. Turn the zero angle to the middle of the range. Low > high means no limit.
+            const bool limited = lowLimit_.x_ <= highLimit_.x_;
+            const float center = limited ? (lowLimit_.x_ + highLimit_.x_) * 0.5f : 0.0f;
+            const float half = limited ? Min((highLimit_.x_ - lowLimit_.x_) * 0.5f * M_DEGTORAD, JPH::JPH_PI) : JPH::JPH_PI;
+
+            JPH::HingeConstraintSettings settings;
+            settings.mSpace = JPH::EConstraintSpace::LocalToBodyCOM;
+            settings.mPoint1 = JPH::RVec3(position1);
+            settings.mPoint2 = JPH::RVec3(position2);
+            settings.mHingeAxis1 = axis1(Vector3::FORWARD);
+            settings.mNormalAxis1 = axis1(Quaternion(center, Vector3::FORWARD) * Vector3::RIGHT);
+            settings.mHingeAxis2 = axis2(Vector3::FORWARD);
+            settings.mNormalAxis2 = axis2(Vector3::RIGHT);
+            settings.mLimitsMin = -half;
+            settings.mLimitsMax = half;
+            constraint_ = settings.Create(body1, body2);
+        }
+        break;
+
+    case CONSTRAINT_SLIDER:
+        {
+            using EAxis = JPH::SixDOFConstraintSettings::EAxis;
+
+            JPH::SixDOFConstraintSettings settings;
+            settings.mSpace = JPH::EConstraintSpace::LocalToBodyCOM;
+            settings.mPosition1 = JPH::RVec3(position1);
+            settings.mPosition2 = JPH::RVec3(position2);
+            settings.mAxisX1 = axis1(Vector3::RIGHT);
+            settings.mAxisY1 = axis1(Vector3::UP);
+            settings.mAxisX2 = axis2(Vector3::RIGHT);
+            settings.mAxisY2 = axis2(Vector3::UP);
+            for (EAxis axis : {EAxis::TranslationY, EAxis::TranslationZ, EAxis::RotationY, EAxis::RotationZ})
+                settings.MakeFixedAxis(axis);
+
+            // Low > high means a free axis. Jolt locks equal limits at 0, so a locked non-zero value gets a small range.
+            const auto limit = [&settings](EAxis axis, float low, float high)
+            {
+                if (low <= high)
+                    settings.SetLimitedAxis(axis, low, low == high && low != 0.0f ? high + 1e-4f : high);
+            };
+            limit(EAxis::TranslationX, lowLimit_.x_, highLimit_.x_);
+            // The original angle is the other body relative to the own body, so the sign changes
+            limit(EAxis::RotationX, -highLimit_.y_ * M_DEGTORAD, -lowLimit_.y_ * M_DEGTORAD);
+            constraint_ = settings.Create(body1, body2);
+        }
+        break;
+
+    case CONSTRAINT_CONETWIST:
+        {
+            const float swing = Clamp(highLimit_.y_ * M_DEGTORAD, 0.0f, JPH::JPH_PI);
+            const float twist = Clamp(highLimit_.x_ * M_DEGTORAD, 0.0f, JPH::JPH_PI);
+
+            JPH::SwingTwistConstraintSettings settings;
+            settings.mSpace = JPH::EConstraintSpace::LocalToBodyCOM;
+            settings.mPosition1 = JPH::RVec3(position1);
+            settings.mPosition2 = JPH::RVec3(position2);
+            settings.mTwistAxis1 = axis1(Vector3::RIGHT);
+            settings.mPlaneAxis1 = axis1(Vector3::UP);
+            settings.mTwistAxis2 = axis2(Vector3::RIGHT);
+            settings.mPlaneAxis2 = axis2(Vector3::UP);
+            settings.mNormalHalfConeAngle = swing;
+            settings.mPlaneHalfConeAngle = swing;
+            settings.mTwistMinAngle = -twist;
+            settings.mTwistMaxAngle = twist;
+            constraint_ = settings.Create(body1, body2);
+        }
+        break;
+
+    default:
+        break;
+    }
+
+    if (!constraint_)
+        return;
+
+    constraint_->SetEnabled(IsEnabledEffective());
+    physicsWorld_->GetWorld()->AddConstraint(constraint_);
+    if (disableCollision_ && otherBody_)
+    {
+        disabledPair_ = MakeBodyPairKey(body1.GetID(), body2.GetID());
+        physicsWorld_->SetBodyPairDisabled(disabledPair_, true);
+        InvalidateContacts();
+    }
+    ActivateBodies();
 }
 
 void Constraint::OnNodeSet(Node* previousNode, Node* currentNode)
@@ -333,7 +517,14 @@ void Constraint::OnMarkedDirty(Node* node)
 {
     /// \todo This does not catch the connected body node's scale changing
     if (HasWorldScaleChanged(cachedWorldScale_, node->GetWorldScale()))
-        ApplyFrames();
+    {
+        // Physics operations are not safe from worker threads
+        Scene* scene = GetScene();
+        if (scene && scene->IsThreadedUpdate())
+            scene->DelayedMarkedDirty(this);
+        else
+            ApplyFrames();
+    }
 }
 
 void Constraint::CreateConstraint()
@@ -353,19 +544,17 @@ void Constraint::CreateConstraint()
         return;
     }
 
-    // stub: a later step creates the Jolt constraint. Only the body references are kept now.
     ownBody_->AddConstraint(this);
     if (otherBody_)
         otherBody_->AddConstraint(this);
+    created_ = true;
 
-    recreateConstraint_ = false;
+    // Keep the flag when the other body is not loaded yet, ApplyAttributes() then resolves it
+    recreateConstraint_ = otherBodyNodeID_ && !otherBody_;
     framesDirty_ = false;
     retryCreation_ = false;
-}
 
-void Constraint::ApplyLimits()
-{
-    // stub: a later step applies the limits to the Jolt constraint. ERP and CFM have no Jolt equivalent.
+    ApplyFrames();
 }
 
 void Constraint::AdjustOtherBodyPosition()

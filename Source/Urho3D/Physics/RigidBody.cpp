@@ -938,6 +938,9 @@ void RigidBody::AddBodyToWorld()
     readdBody_ = false;
     hasSimulated_ = false;
     ResetSimulationPose(true, true);
+    // Build the Jolt constraints of this body
+    for (Constraint* constraint : constraints_)
+        constraint->ApplyFrames();
 
     if (mass_ > 0.0f)
     {
@@ -962,6 +965,10 @@ void RigidBody::RemoveBodyFromWorld()
         angularVelocity_ = GetAngularVelocity();
         physicsWorld_->GetWorld()->GetBodyInterface().RemoveBody(body_->GetID());
         inWorld_ = false;
+
+        // A Jolt constraint must not refer to a body outside of the world
+        for (Constraint* constraint : constraints_)
+            constraint->ApplyFrames();
     }
 }
 
