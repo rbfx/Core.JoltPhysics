@@ -38,6 +38,9 @@ endif ()
 # Jolt tests.
 option (RBFXJOLT_TESTING "Build Jolt tests" ${PROJECT_IS_TOP_LEVEL})
 
+# Jolt samples.
+option (RBFXJOLT_SAMPLES "Build Jolt samples" ${PROJECT_IS_TOP_LEVEL})
+
 # Jolt settings. Jolt is a static library inside the plugin.
 foreach (setting
         JPH_BUILD_SHARED_LIBS=OFF
@@ -79,4 +82,8 @@ add_subdirectory (Source/Urho3D/Physics)
 if (RBFXJOLT_TESTING AND NOT EMSCRIPTEN AND NOT MOBILE AND NOT UWP AND NOT IOS)
     enable_testing ()
     add_subdirectory (Source/Tests)
+endif ()
+
+if (RBFXJOLT_SAMPLES)
+    add_subdirectory (Source/Samples/JoltDemo)
 endif ()

@@ -10,6 +10,7 @@
 #include <Urho3D/IO/MemoryBuffer.h>
 #include <Urho3D/IO/VectorBuffer.h>
 #include <Urho3D/Math/Ray.h>
+#include <Urho3D/Scene/LogicComponent.h>
 
 #include <catch2/catch_amalgamated.hpp>
 
@@ -27,6 +28,19 @@ RigidBody* CreateBox(Scene* scene, const Vector3& position, const Vector3& size,
     node->CreateComponent<CollisionShape>()->SetBox(size);
     return body;
 }
+
+class StepCounter : public LogicComponent
+{
+    URHO3D_OBJECT(StepCounter, LogicComponent);
+
+public:
+    using LogicComponent::LogicComponent;
+    void FixedUpdate(float timeStep) override { ++numFixedUpdates_; }
+    void FixedPostUpdate(float timeStep) override { ++numFixedPostUpdates_; }
+
+    unsigned numFixedUpdates_{};
+    unsigned numFixedPostUpdates_{};
+};
 
 } // namespace
 
@@ -243,4 +257,20 @@ TEST_CASE("A kinematic body returns the velocity of its motion", "[world]")
     world->Update(1.0f / 60.0f);
     CHECK(body->GetLinearVelocity().x_ == Catch::Approx(60.0f).margin(0.5f));
     CHECK(body->GetPosition().Equals(Vector3(1.0f, 0.0f, 0.0f), 0.001f));
+}
+
+TEST_CASE("A LogicComponent receives one FixedUpdate and one FixedPostUpdate for each physics step", "[fixedupdate]")
+{
+    auto context = Tests::MakePhysicsTestContext();
+    context->AddFactoryReflection<StepCounter>();
+    auto scene = MakeShared<Scene>(context);
+    auto* world = scene->CreateComponent<PhysicsWorld>();
+    world->SetFps(60);
+    auto* counter = scene->CreateChild("Counter")->CreateComponent<StepCounter>();
+
+    // Each frame has two physics steps
+    Tests::StepPhysics(world, 10, 1.0f / 30.0f);
+
+    CHECK(counter->numFixedUpdates_ == 20);
+    CHECK(counter->numFixedPostUpdates_ == 20);
 }
