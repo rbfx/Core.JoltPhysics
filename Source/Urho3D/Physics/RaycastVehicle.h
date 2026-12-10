@@ -5,8 +5,9 @@
 
 #pragma once
 
+#include "Urho3D/Physics/_Plugin.h"
+
 #include "Urho3D/Scene/LogicComponent.h"
-#include "Urho3D/Physics/PhysicsUtils.h"
 #include "Urho3D/Physics/RigidBody.h"
 #include "Urho3D/Physics/RaycastVehicleWheel.h"
 
@@ -14,7 +15,7 @@ namespace Urho3D
 {
 struct RaycastVehicleData;
 
-class URHO3D_API RaycastVehicle : public LogicComponent
+class PLUGIN_RBFXJOLT_API RaycastVehicle : public LogicComponent
 {
     URHO3D_OBJECT(RaycastVehicle, LogicComponent);
 
@@ -139,7 +140,7 @@ private:
     bool activate_;
     /// Hull RigidBody.
     WeakPtr<RigidBody> hullBody_;
-    /// Opaque Bullet data hidden from public.
+    /// Opaque vehicle data hidden from public.
     RaycastVehicleData* vehicleData_;
     /// Coordinate system.
     IntVector3 coordinateSystem_;

@@ -3,8 +3,6 @@
 // This work is licensed under the terms of the MIT license.
 // For a copy, see <https://opensource.org/licenses/MIT> or the accompanying LICENSE file.
 
-#include "Urho3D/Precompiled.h"
-
 #include "Urho3D/Core/Context.h"
 #include "Urho3D/Core/Profiler.h"
 #include "Urho3D/Graphics/CustomGeometry.h"
@@ -24,30 +22,18 @@
 #include "Urho3D/Resource/ResourceEvents.h"
 #include "Urho3D/Scene/Scene.h"
 
-#include <Bullet/BulletCollision/CollisionDispatch/btInternalEdgeUtility.h>
-#include <Bullet/BulletCollision/CollisionShapes/btBoxShape.h>
-#include <Bullet/BulletCollision/CollisionShapes/btCapsuleShape.h>
-#include <Bullet/BulletCollision/CollisionShapes/btCompoundShape.h>
-#include <Bullet/BulletCollision/CollisionShapes/btConeShape.h>
-#include <Bullet/BulletCollision/CollisionShapes/btConvexHullShape.h>
-#include <Bullet/BulletCollision/CollisionShapes/btCylinderShape.h>
-#include <Bullet/BulletCollision/CollisionShapes/btHeightfieldTerrainShape.h>
-#include <Bullet/BulletCollision/CollisionShapes/btScaledBvhTriangleMeshShape.h>
-#include <Bullet/BulletCollision/CollisionShapes/btSphereShape.h>
-#include <Bullet/BulletCollision/CollisionShapes/btTriangleIndexVertexArray.h>
-#include <Bullet/BulletCollision/CollisionShapes/btStaticPlaneShape.h>
-#include <Bullet/BulletCollision/Gimpact/btGImpactShape.h>
-#include <Bullet/BulletDynamics/Dynamics/btDiscreteDynamicsWorld.h>
-#include <StanHull/hull.h>
+#include <Jolt/Physics/Collision/Shape/BoxShape.h>
+#include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
+#include <Jolt/Physics/Collision/Shape/CylinderShape.h>
+#include <Jolt/Physics/Collision/Shape/PlaneShape.h>
+#include <Jolt/Physics/Collision/Shape/SphereShape.h>
+#include <Jolt/Physics/Collision/Shape/TaperedCylinderShape.h>
 
 namespace Urho3D
 {
 
 static const float DEFAULT_COLLISION_MARGIN = 0.04f;
 static const unsigned QUANTIZE_MAX_TRIANGLES = 1000000;
-
-static const btVector3 WHITE(1.0f, 1.0f, 1.0f);
-static const btVector3 GREEN(0.0f, 1.0f, 0.0f);
 
 static const char* typeNames[] =
 {
@@ -64,153 +50,61 @@ static const char* typeNames[] =
     nullptr
 };
 
-class TriangleMeshInterface : public btTriangleIndexVertexArray
+namespace
 {
-public:
-    TriangleMeshInterface(Model* model, unsigned lodLevel) :
-        btTriangleIndexVertexArray()
+
+/// Create a Jolt shape from settings and scale it. Return null and log an error on failure.
+JPH::Ref<JPH::Shape> CreateJoltShape(const JPH::ShapeSettings& settings, const Vector3& scale)
+{
+    JPH::ShapeSettings::ShapeResult result = settings.Create();
+    if (result.IsValid())
+        result = result.Get()->ScaleShape(ToJoltVec3(scale));
+    if (result.HasError())
     {
-        unsigned numGeometries = model->GetNumGeometries();
-        unsigned totalTriangles = 0;
-
-        for (unsigned i = 0; i < numGeometries; ++i)
-        {
-            Geometry* geometry = model->GetGeometry(i, lodLevel);
-            if (!geometry)
-            {
-                URHO3D_LOGWARNING("Skipping null geometry for triangle mesh collision");
-                continue;
-            }
-
-            ea::shared_array<unsigned char> vertexData;
-            ea::shared_array<unsigned char> indexData;
-            unsigned vertexSize;
-            unsigned indexSize;
-            const ea::vector<VertexElement>* elements;
-
-            geometry->GetRawDataShared(vertexData, vertexSize, indexData, indexSize, elements);
-            if (!vertexData || !indexData || !elements || VertexBuffer::GetElementOffset(*elements, TYPE_VECTOR3, SEM_POSITION) != 0)
-            {
-                URHO3D_LOGWARNING("Skipping geometry with no or unsuitable CPU-side geometry data for triangle mesh collision");
-                continue;
-            }
-
-            // Keep shared pointers to the vertex/index data so that if it's unloaded or changes size, we don't crash
-            dataArrays_.push_back(vertexData);
-            dataArrays_.push_back(indexData);
-
-            unsigned indexStart = geometry->GetIndexStart();
-            unsigned indexCount = geometry->GetIndexCount();
-
-            btIndexedMesh meshIndex;
-            meshIndex.m_numTriangles = indexCount / 3;
-            meshIndex.m_triangleIndexBase = &indexData[indexStart * indexSize];
-            meshIndex.m_triangleIndexStride = 3 * indexSize;
-            meshIndex.m_numVertices = 0;
-            meshIndex.m_vertexBase = vertexData.get();
-            meshIndex.m_vertexStride = vertexSize;
-            meshIndex.m_indexType = (indexSize == sizeof(unsigned short)) ? PHY_SHORT : PHY_INTEGER;
-            meshIndex.m_vertexType = PHY_FLOAT;
-            m_indexedMeshes.push_back(meshIndex);
-
-            totalTriangles += meshIndex.m_numTriangles;
-        }
-
-        // Bullet will not work properly with quantized AABB compression, if the triangle count is too large. Use a conservative
-        // threshold value
-        useQuantize_ = totalTriangles <= QUANTIZE_MAX_TRIANGLES;
+        URHO3D_LOGERROR("Can not create collision shape: {}", result.GetError().c_str());
+        return nullptr;
     }
+    return result.Get();
+}
 
-    explicit TriangleMeshInterface(CustomGeometry* custom) :
-        btTriangleIndexVertexArray()
-    {
-        const ea::vector<ea::vector<CustomGeometryVertex> >& srcVertices = custom->GetVertices();
-        unsigned totalVertexCount = 0;
-        unsigned totalTriangles = 0;
+/// Return the largest convex radius that the shape dimensions allow.
+float GetConvexRadius(float margin, float minDimension)
+{
+    return Clamp(margin, 0.0f, Max(minDimension, 0.0f));
+}
 
-        for (unsigned i = 0; i < srcVertices.size(); ++i)
-            totalVertexCount += srcVertices[i].size();
-
-        if (totalVertexCount)
-        {
-            // CustomGeometry vertex data is unindexed, so build index data here
-            ea::shared_array<unsigned char> vertexData(new unsigned char[totalVertexCount * sizeof(Vector3)]);
-            ea::shared_array<unsigned char> indexData(new unsigned char[totalVertexCount * sizeof(unsigned)]);
-            dataArrays_.push_back(vertexData);
-            dataArrays_.push_back(indexData);
-
-            auto* destVertex = reinterpret_cast<Vector3*>(&vertexData[0]);
-            auto* destIndex = reinterpret_cast<unsigned*>(&indexData[0]);
-            unsigned k = 0;
-
-            for (unsigned i = 0; i < srcVertices.size(); ++i)
-            {
-                for (unsigned j = 0; j < srcVertices[i].size(); ++j)
-                {
-                    *destVertex++ = srcVertices[i][j].position_;
-                    *destIndex++ = k++;
-                }
-            }
-
-            btIndexedMesh meshIndex;
-            meshIndex.m_numTriangles = totalVertexCount / 3;
-            meshIndex.m_triangleIndexBase = indexData.get();
-            meshIndex.m_triangleIndexStride = 3 * sizeof(unsigned);
-            meshIndex.m_numVertices = totalVertexCount;
-            meshIndex.m_vertexBase = vertexData.get();
-            meshIndex.m_vertexStride = sizeof(Vector3);
-            meshIndex.m_indexType = PHY_INTEGER;
-            meshIndex.m_vertexType = PHY_FLOAT;
-            m_indexedMeshes.push_back(meshIndex);
-
-            totalTriangles += meshIndex.m_numTriangles;
-        }
-
-        useQuantize_ = totalTriangles <= QUANTIZE_MAX_TRIANGLES;
-    }
-
-    /// OK to use quantization flag.
-    bool useQuantize_;
-
-private:
-    /// Shared vertex/index data used in the collision.
-    ea::vector<ea::shared_array<unsigned char> > dataArrays_;
-};
+} // namespace
 
 TriangleMeshData::TriangleMeshData(Model* model, unsigned lodLevel)
 {
-    meshInterface_ = ea::make_unique<TriangleMeshInterface>(model, lodLevel);
-    shape_ = ea::make_unique<btBvhTriangleMeshShape>(meshInterface_.get(), meshInterface_->useQuantize_, true);
-
-    infoMap_ = ea::make_unique<btTriangleInfoMap>();
-    btGenerateInternalEdgeInfo(shape_.get(), infoMap_.get());
+    // A later step creates the Jolt mesh shape.
 }
 
 TriangleMeshData::TriangleMeshData(CustomGeometry* custom)
 {
-    meshInterface_ = ea::make_unique<TriangleMeshInterface>(custom);
-    shape_ = ea::make_unique<btBvhTriangleMeshShape>(meshInterface_.get(), meshInterface_->useQuantize_, true);
-
-    infoMap_ = ea::make_unique<btTriangleInfoMap>();
-    btGenerateInternalEdgeInfo(shape_.get(), infoMap_.get());
+    // A later step creates the Jolt mesh shape.
 }
 
 TriangleMeshData::~TriangleMeshData()
 {
+    if (shape_)
+        shape_->Release();
 }
 
 GImpactMeshData::GImpactMeshData(Model* model, unsigned lodLevel)
 {
-    meshInterface_ = ea::make_unique<TriangleMeshInterface>(model, lodLevel);
+    // A later step creates the Jolt mesh shape.
 }
 
 GImpactMeshData::GImpactMeshData(CustomGeometry* custom)
 {
-    meshInterface_ = ea::make_unique<TriangleMeshInterface>(custom);
+    // A later step creates the Jolt mesh shape.
 }
 
 GImpactMeshData::~GImpactMeshData()
 {
+    if (shape_)
+        shape_->Release();
 }
 
 ConvexData::ConvexData(Model* model, unsigned lodLevel)
@@ -270,37 +164,9 @@ ConvexData::ConvexData(CustomGeometry* custom)
 
 void ConvexData::BuildHull(const ea::vector<Vector3>& vertices)
 {
-    if (vertices.size())
-    {
-        // Build the convex hull from the raw geometry
-        StanHull::HullDesc desc;
-        desc.SetHullFlag(StanHull::QF_TRIANGLES);
-        desc.mVcount = vertices.size();
-        desc.mVertices = vertices[0].Data();
-        desc.mVertexStride = 3 * sizeof(float);
-        desc.mSkinWidth = 0.0f;
-
-        StanHull::HullLibrary lib;
-        StanHull::HullResult result;
-        lib.CreateConvexHull(desc, result);
-
-        vertexCount_ = result.mNumOutputVertices;
-        vertexData_ = new Vector3[vertexCount_];
-
-        indexCount_ = result.mNumIndices;
-        indexData_ = new unsigned[indexCount_];
-
-        // Copy vertex data & index data
-        memcpy(vertexData_.get(), result.mOutputVertices, vertexCount_ * sizeof(Vector3));
-        memcpy(indexData_.get(), result.mIndices, indexCount_ * sizeof(unsigned));
-
-        lib.ReleaseResult(result);
-    }
-    else
-    {
-        vertexCount_ = 0;
-        indexCount_ = 0;
-    }
+    // shortcut: no hull yet, a later step builds it with the Jolt convex hull builder.
+    vertexCount_ = 0;
+    indexCount_ = 0;
 }
 
 HeightfieldData::HeightfieldData(Terrain* terrain, unsigned lodLevel) :
@@ -384,33 +250,11 @@ CollisionGeometryData* CreateCollisionGeometryData(ShapeType shapeType, CustomGe
     }
 }
 
-btCollisionShape* CreateCollisionGeometryDataShape(ShapeType shapeType, CollisionGeometryData* geometry, const Vector3& scale)
+JPH::Shape* CreateCollisionGeometryDataShape(ShapeType shapeType, CollisionGeometryData* geometry, const Vector3& scale)
 {
-    switch (shapeType)
-    {
-    case SHAPE_TRIANGLEMESH:
-        {
-            auto* triMesh = static_cast<TriangleMeshData*>(geometry);
-            return new btScaledBvhTriangleMeshShape(triMesh->shape_.get(), ToBtVector3(scale));
-        }
-    case SHAPE_CONVEXHULL:
-        {
-            auto* convex = static_cast<ConvexData*>(geometry);
-            auto* shape = new btConvexHullShape((btScalar*)convex->vertexData_.get(), convex->vertexCount_, sizeof(Vector3));
-            shape->setLocalScaling(ToBtVector3(scale));
-            return shape;
-        }
-    case SHAPE_GIMPACTMESH:
-        {
-            auto* gimpactMesh = static_cast<GImpactMeshData*>(geometry);
-            auto* shape = new btGImpactMeshShape(gimpactMesh->meshInterface_.get());
-            shape->setLocalScaling(ToBtVector3(scale));
-            shape->updateBound();
-            return shape;
-        }
-    default:
-        return nullptr;
-    }
+    // shortcut: mesh, convex hull and GImpact shapes come in a later step.
+    URHO3D_LOGERROR("Collision shape type {} is not supported yet", typeNames[shapeType]);
+    return nullptr;
 }
 
 CollisionShape::CollisionShape(Context* context) :
@@ -482,7 +326,7 @@ void CollisionShape::DrawDebugGeometry(DebugRenderer* debug, const Color& color,
     const Matrix3x4 worldTransform =
         body ? Matrix3x4(body->GetPosition(), body->GetRotation(), node_->GetWorldScale()) : node_->GetWorldTransform();
 
-    // Special case code for convex hull: bypass Bullet's own rendering to draw triangles correctly, not just edges
+    // Special case code for convex hull: draw the triangles correctly, not just edges
     if (shapeType_ == SHAPE_CONVEXHULL)
     {
         const auto* convexData = static_cast<ConvexData*>(GetGeometryData());
@@ -504,11 +348,8 @@ void CollisionShape::DrawDebugGeometry(DebugRenderer* debug, const Color& color,
     }
     else
     {
-        physicsWorld_->SetDebugRenderer(debug);
-        physicsWorld_->SetDebugDepthTest(depthTest);
-
         Vector3 position = position_;
-        // For terrains, undo the height centering performed automatically by Bullet
+        // For terrains, undo the height centering
         if (shapeType_ == SHAPE_TERRAIN && geometry_)
         {
             auto* heightfield = static_cast<HeightfieldData*>(geometry_.Get());
@@ -517,12 +358,7 @@ void CollisionShape::DrawDebugGeometry(DebugRenderer* debug, const Color& color,
 
         const Vector3 worldPosition(worldTransform * position);
         const Quaternion worldRotation(worldTransform.Rotation() * rotation_);
-
-        btDiscreteDynamicsWorld* world = physicsWorld_->GetWorld();
-        world->debugDrawObject(btTransform(ToBtQuaternion(worldRotation), ToBtVector3(worldPosition)), shape_.get(),
-            ToBtVector3(color.ToVector3()));
-
-        physicsWorld_->SetDebugRenderer(nullptr);
+        DrawDebugShape(debug, shape_, worldPosition, worldRotation, color, depthTest);
     }
 }
 
@@ -730,9 +566,13 @@ void CollisionShape::SetMargin(float margin)
 
     if (margin != margin_)
     {
-        if (shape_)
-            shape_->setMargin(margin);
+        // The margin is the Jolt convex radius, which is fixed at shape creation
         margin_ = margin;
+        if (shape_)
+        {
+            UpdateShape();
+            NotifyRigidBody();
+        }
     }
 }
 
@@ -776,11 +616,10 @@ BoundingBox CollisionShape::GetWorldBoundingBox() const
 
         Vector3 worldPosition(worldTransform * position_);
         Quaternion worldRotation(worldTransform.Rotation() * rotation_);
-        btTransform shapeWorldTransform(ToBtQuaternion(worldRotation), ToBtVector3(worldPosition));
-        btVector3 aabbMin, aabbMax;
-        shape_->getAabb(shapeWorldTransform, aabbMin, aabbMax);
+        const JPH::AABox bounds = shape_->GetWorldSpaceBounds(JPH::Mat44::sRotationTranslation(ToJoltQuat(worldRotation),
+            ToJoltVec3(worldPosition + worldRotation * ToVector3(shape_->GetCenterOfMass()))), JPH::Vec3::sReplicate(1.0f));
 
-        return BoundingBox(ToVector3(aabbMin), ToVector3(aabbMax));
+        return BoundingBox(ToVector3(bounds.mMin), ToVector3(bounds.mMax));
     }
     else
         return BoundingBox();
@@ -788,33 +627,12 @@ BoundingBox CollisionShape::GetWorldBoundingBox() const
 
 void CollisionShape::NotifyRigidBody(bool updateMass)
 {
-    btCompoundShape* compound = GetParentCompoundShape();
-    if (node_ && shape_ && compound)
-    {
-        // Remove the shape first to ensure it is not added twice
-        compound->removeChildShape(shape_.get());
+    if (!rigidBody_)
+        rigidBody_ = GetComponent<RigidBody>();
 
-        if (IsEnabledEffective())
-        {
-            // Then add with updated offset
-            Vector3 position = position_;
-            // For terrains, undo the height centering performed automatically by Bullet
-            if (shapeType_ == SHAPE_TERRAIN && geometry_)
-            {
-                auto* heightfield = static_cast<HeightfieldData*>(geometry_.Get());
-                position.y_ += (heightfield->minHeight_ + heightfield->maxHeight_) * 0.5f;
-            }
-
-            btTransform offset;
-            offset.setOrigin(ToBtVector3(node_->GetWorldScale() * position));
-            offset.setRotation(ToBtQuaternion(rotation_));
-            compound->addChildShape(offset, shape_.get());
-        }
-
-        // Finally tell the rigid body to update its mass
-        if (updateMass)
-            rigidBody_->UpdateMass();
-    }
+    // The rigid body rebuilds its root shape from all collision shapes of the node, with their offsets
+    if (node_ && rigidBody_ && updateMass)
+        rigidBody_->UpdateMass();
 }
 
 void CollisionShape::SetModelAttr(const ResourceRef& value)
@@ -831,16 +649,22 @@ ResourceRef CollisionShape::GetModelAttr() const
 
 void CollisionShape::ReleaseShape()
 {
-    btCompoundShape* compound = GetParentCompoundShape();
-    if (shape_ && compound)
-    {
-        compound->removeChildShape(shape_.get());
-        rigidBody_->UpdateMass();
-    }
+    const bool notifyBody = shape_ && GetParentCompoundShape();
 
-    shape_.reset();
-
+    SetJoltShape(nullptr);
     geometry_.Reset();
+
+    if (notifyBody)
+        rigidBody_->UpdateMass();
+}
+
+void CollisionShape::SetJoltShape(JPH::Shape* shape)
+{
+    if (shape)
+        shape->AddRef();
+    if (shape_)
+        shape_->Release();
+    shape_ = shape;
 }
 
 void CollisionShape::OnNodeSet(Node* previousNode, Node* currentNode)
@@ -897,40 +721,15 @@ void CollisionShape::OnMarkedDirty(Node* node)
             return;
         }
 
-        switch (shapeType_)
-        {
-        case SHAPE_BOX:
-        case SHAPE_SPHERE:
-        case SHAPE_CYLINDER:
-        case SHAPE_CAPSULE:
-        case SHAPE_CONE:
-            shape_->setLocalScaling(ToBtVector3(newWorldScale));
-            break;
-
-        case SHAPE_TRIANGLEMESH:
-        case SHAPE_CONVEXHULL:
-            shape_->setLocalScaling(ToBtVector3(newWorldScale * size_));
-            break;
-
-        case SHAPE_TERRAIN:
-            {
-                auto* heightfield = static_cast<HeightfieldData*>(geometry_.Get());
-                shape_->setLocalScaling(ToBtVector3(Vector3(heightfield->spacing_.x_, 1.0f, heightfield->spacing_.z_) *
-                                                    newWorldScale * size_));
-            }
-            break;
-
-        default:
-            break;
-        }
-
+        // Jolt shapes are immutable: recreate the shape with the new scale
+        UpdateShape();
         NotifyRigidBody();
 
         cachedWorldScale_ = newWorldScale;
     }
 }
 
-btCompoundShape* CollisionShape::GetParentCompoundShape()
+const JPH::Shape* CollisionShape::GetParentCompoundShape()
 {
     if (!rigidBody_)
         rigidBody_ = GetComponent<RigidBody>();
@@ -958,32 +757,46 @@ void CollisionShape::UpdateShape()
         switch (shapeType_)
         {
         case SHAPE_BOX:
-            shape_ = ea::make_unique<btBoxShape>(ToBtVector3(size_ * 0.5f));
-            shape_->setLocalScaling(ToBtVector3(cachedWorldScale_));
+            {
+                const Vector3 halfSize = size_ * 0.5f;
+                const float convexRadius = GetConvexRadius(margin_, Min(Min(halfSize.x_, halfSize.y_), halfSize.z_));
+                SetJoltShape(CreateJoltShape(JPH::BoxShapeSettings(ToJoltVec3(halfSize), convexRadius), cachedWorldScale_));
+            }
             break;
 
         case SHAPE_SPHERE:
-            shape_ = ea::make_unique<btSphereShape>(size_.x_ * 0.5f);
-            shape_->setLocalScaling(ToBtVector3(cachedWorldScale_));
+            SetJoltShape(CreateJoltShape(JPH::SphereShapeSettings(size_.x_ * 0.5f), cachedWorldScale_));
             break;
 
         case SHAPE_STATICPLANE:
-            shape_ = ea::make_unique<btStaticPlaneShape>(btVector3(0.0f, 1.0f, 0.0f), 0.0f);
+            SetJoltShape(CreateJoltShape(JPH::PlaneShapeSettings(JPH::Plane(JPH::Vec3::sAxisY(), 0.0f)), Vector3::ONE));
             break;
 
         case SHAPE_CYLINDER:
-            shape_ = ea::make_unique<btCylinderShape>(btVector3(size_.x_ * 0.5f, size_.y_ * 0.5f, size_.x_ * 0.5f));
-            shape_->setLocalScaling(ToBtVector3(cachedWorldScale_));
+            {
+                const float radius = size_.x_ * 0.5f;
+                const float halfHeight = size_.y_ * 0.5f;
+                SetJoltShape(CreateJoltShape(
+                    JPH::CylinderShapeSettings(halfHeight, radius, GetConvexRadius(margin_, Min(radius, halfHeight))), cachedWorldScale_));
+            }
             break;
 
         case SHAPE_CAPSULE:
-            shape_ = ea::make_unique<btCapsuleShape>(size_.x_ * 0.5f, Max(size_.y_ - size_.x_, 0.0f));
-            shape_->setLocalScaling(ToBtVector3(cachedWorldScale_));
+            {
+                const float radius = size_.x_ * 0.5f;
+                const float halfHeight = Max(size_.y_ - size_.x_, 0.0f) * 0.5f;
+                // A capsule with no cylinder part is a sphere
+                if (halfHeight > 0.0f)
+                    SetJoltShape(CreateJoltShape(JPH::CapsuleShapeSettings(halfHeight, radius), cachedWorldScale_));
+                else
+                    SetJoltShape(CreateJoltShape(JPH::SphereShapeSettings(radius), cachedWorldScale_));
+            }
             break;
 
         case SHAPE_CONE:
-            shape_ = ea::make_unique<btConeShape>(size_.x_ * 0.5f, size_.y_);
-            shape_->setLocalScaling(ToBtVector3(cachedWorldScale_));
+            // A tapered cylinder with top radius 0 is a cone. Its apex is at +Y, its middle at the origin
+            SetJoltShape(CreateJoltShape(
+                JPH::TaperedCylinderShapeSettings(size_.y_ * 0.5f, 0.0f, size_.x_ * 0.5f, 0.0f), cachedWorldScale_));
             break;
 
         case SHAPE_TRIANGLEMESH:
@@ -1005,26 +818,15 @@ void CollisionShape::UpdateShape()
                 if (terrain && terrain->GetHeightData())
                 {
                     geometry_ = new HeightfieldData(terrain, lodLevel_);
-                    auto* heightfield = static_cast<HeightfieldData*>(geometry_.Get());
-
-                    shape_ = ea::make_unique<btHeightfieldTerrainShape>(heightfield->size_.x_, heightfield->size_.y_,
-                        heightfield->heightData_.get(), 1.0f, heightfield->minHeight_, heightfield->maxHeight_, 1,
-                        PHY_FLOAT, false);
-                    shape_->setLocalScaling(
-                        ToBtVector3(Vector3(heightfield->spacing_.x_, 1.0f, heightfield->spacing_.z_) * cachedWorldScale_ * size_));
+                    // shortcut: no terrain shape yet, a later step adds the Jolt height field shape.
+                    URHO3D_LOGERROR("Collision shape type {} is not supported yet", typeNames[shapeType_]);
                 }
             }
             break;
 
         default:
-            shape_.reset(UpdateDerivedShape(shapeType_, cachedWorldScale_));
+            SetJoltShape(UpdateDerivedShape(shapeType_, cachedWorldScale_));
             break;
-        }
-
-        if (shape_)
-        {
-            shape_->setUserPointer(this);
-            shape_->setMargin(margin_);
         }
     }
 
@@ -1043,8 +845,7 @@ void CollisionShape::UpdateCachedGeometryShape(CollisionGeometryDataCache& cache
         {
             geometry_ = CreateCollisionGeometryData(shapeType_, custom);
             assert(geometry_);
-            shape_.reset(CreateCollisionGeometryDataShape(shapeType_, geometry_, cachedWorldScale_ * size_));
-            assert(shape_);
+            SetJoltShape(CreateCollisionGeometryDataShape(shapeType_, geometry_, cachedWorldScale_ * size_));
         }
         else
             URHO3D_LOGWARNING("Could not find custom geometry component ID " + ea::to_string(customGeometryID_) +
@@ -1054,8 +855,7 @@ void CollisionShape::UpdateCachedGeometryShape(CollisionGeometryDataCache& cache
     {
         geometry_ = cache.GetOrCreateGeometry(model_, lodLevel_);
 
-        shape_.reset(CreateCollisionGeometryDataShape(shapeType_, geometry_, cachedWorldScale_ * size_));
-        assert(shape_);
+        SetJoltShape(CreateCollisionGeometryDataShape(shapeType_, geometry_, cachedWorldScale_ * size_));
         // Watch for live reloads of the collision model to reload the geometry if necessary
         SubscribeToEvent(model_, E_RELOADFINISHED, URHO3D_HANDLER(CollisionShape, HandleModelReloadFinished));
     }
@@ -1114,7 +914,7 @@ void CollisionShape::SetCustomShape(ShapeType shapeType, CustomGeometry* custom,
     NotifyRigidBody();
 }
 
-btCollisionShape* CollisionShape::UpdateDerivedShape(int shapeType, const Vector3& newWorldScale)
+JPH::Shape* CollisionShape::UpdateDerivedShape(int shapeType, const Vector3& newWorldScale)
 {
     // To be overridden in derived classes.
     return nullptr;

@@ -5,19 +5,22 @@
 
 #pragma once
 
+#include "Urho3D/Physics/_Plugin.h"
+
 #include "Urho3D/Scene/Component.h"
 #include "Urho3D/Physics/RigidBody.h"
 
-class btCapsuleShape;
-class btPairCachingGhostObject;
-class btKinematicCharacterController;
+namespace JPH
+{
+class Shape;
+}
 
 namespace Urho3D
 {
 class PhysicsWorld;
 class DebugRenderer;
 
-class URHO3D_API KinematicCharacterController : public Component
+class PLUGIN_RBFXJOLT_API KinematicCharacterController : public Component
 {
     URHO3D_OBJECT(KinematicCharacterController, Component);
 
@@ -127,7 +130,7 @@ public:
     virtual void DrawDebugGeometry();
 
 protected:
-    btCapsuleShape* GetOrCreateShape();
+    JPH::Shape* GetOrCreateShape();
     void ResetShape();
     void ReleaseKinematic();
     void ApplySettings(bool readdToWorld);
@@ -165,10 +168,14 @@ protected:
     Vector3 gravity_{ Vector3(0.0f, -14.0f, 0.0f) };
 
     WeakPtr<PhysicsWorld> physicsWorld_;
-    /// Bullet collision shape.
-    ea::unique_ptr<btCapsuleShape> shape_;
-    ea::unique_ptr<btPairCachingGhostObject> pairCachingGhostObject_;
-    ea::unique_ptr<btKinematicCharacterController> kinematicController_;
+    /// Jolt collision shape. A later step creates it.
+    JPH::Shape* shape_{};
+    /// Stored state until a later step creates the Jolt character. shortcut: no simulation, replace with Jolt CharacterVirtual.
+    bool trigger_{true};
+    bool addedToWorld_{};
+    Vector3 walkIncrement_;
+    Vector3 linearVelocity_;
+    Vector3 angularVelocity_;
     ea::unordered_map<SharedPtr<RigidBody>, bool> activeTriggerContacts_;
     bool activeTriggerFlag_{};
 

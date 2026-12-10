@@ -18,3 +18,8 @@ For an SDK that has only the `RelWithDebInfo` configuration (the SDK must have `
 ```bash
 cmake -S . -B cmake-build/dev -G "Ninja Multi-Config" -DCMAKE_PREFIX_PATH=/path/to/rbfx/sdk -DCMAKE_CONFIGURATION_TYPES=RelWithDebInfo -DBUILD_SHARED_LIBS=ON && cmake --build cmake-build/dev --config RelWithDebInfo
 ```
+
+## Physics limits
+
+The Jolt physics system has fixed capacities. The defaults are 65536 bodies, 65536 body pairs and 10240 contact constraints.
+A big scene can need more. Set `PhysicsWorld::config.maxBodies_`, `maxBodyPairs_` and `maxContactConstraints_` before the first `PhysicsWorld` is created.

@@ -13,9 +13,29 @@
 #include <Jolt/Jolt.h>
 #include <Jolt/Math/Quat.h>
 #include <Jolt/Math/Vec3.h>
+#include <Jolt/Physics/Collision/ObjectLayer.h>
+
+namespace JPH
+{
+class Shape;
+}
 
 namespace Urho3D
 {
+
+class Color;
+class DebugRenderer;
+
+/// Jolt object layer for static bodies. Static bodies do not collide with each other.
+static constexpr JPH::ObjectLayer OBJECT_LAYER_STATIC = 0;
+/// Jolt object layer for dynamic and kinematic bodies.
+static constexpr JPH::ObjectLayer OBJECT_LAYER_MOVING = 1;
+/// Number of Jolt object layers.
+static constexpr unsigned NUM_OBJECT_LAYERS = 2;
+
+/// Draw a Jolt shape as debug geometry. Position and rotation give the shape origin in world space.
+void DrawDebugShape(DebugRenderer* debug, const JPH::Shape* shape, const Vector3& position, const Quaternion& rotation,
+    const Color& color, bool depthTest);
 
 inline JPH::Vec3 ToJoltVec3(const Vector3& vector)
 {

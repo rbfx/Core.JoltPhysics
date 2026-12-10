@@ -5,6 +5,8 @@
 
 #pragma once
 
+#include "Urho3D/Physics/_Plugin.h"
+
 #include "Urho3D/Core/Mutex.h"
 #include "Urho3D/Core/Object.h"
 #include "Urho3D/Physics/PhysicsDefs.h"
@@ -23,7 +25,7 @@ struct CollisionGeometryData : public RefCounted
 };
 
 /// Cache of collision geometry data.
-class URHO3D_API CollisionGeometryDataCache : public Object
+class PLUGIN_RBFXJOLT_API CollisionGeometryDataCache : public Object
 {
     URHO3D_OBJECT(CollisionGeometryDataCache, Object);
 

@@ -3,8 +3,6 @@
 // This work is licensed under the terms of the MIT license.
 // For a copy, see <https://opensource.org/licenses/MIT> or the accompanying LICENSE file.
 
-#include "Urho3D/Precompiled.h"
-
 #include "Urho3D/Core/Context.h"
 #include "Urho3D/Core/Profiler.h"
 #include "Urho3D/Graphics/DebugRenderer.h"
@@ -14,12 +12,6 @@
 #include "Urho3D/Physics/PhysicsWorld.h"
 #include "Urho3D/Physics/RigidBody.h"
 #include "Urho3D/Scene/Scene.h"
-
-#include <Bullet/BulletDynamics/ConstraintSolver/btConeTwistConstraint.h>
-#include <Bullet/BulletDynamics/ConstraintSolver/btHingeConstraint.h>
-#include <Bullet/BulletDynamics/ConstraintSolver/btPoint2PointConstraint.h>
-#include <Bullet/BulletDynamics/ConstraintSolver/btSliderConstraint.h>
-#include <Bullet/BulletDynamics/Dynamics/btDiscreteDynamicsWorld.h>
 
 namespace Urho3D
 {
@@ -106,8 +98,7 @@ void Constraint::ApplyAttributes()
 
 void Constraint::OnSetEnabled()
 {
-    if (constraint_)
-        constraint_->setEnabled(IsEnabledEffective());
+    // stub: a later step enables or disables the Jolt constraint.
 }
 
 void Constraint::GetDependencyNodes(ea::vector<Node*>& dest)
@@ -118,13 +109,7 @@ void Constraint::GetDependencyNodes(ea::vector<Node*>& dest)
 
 void Constraint::DrawDebugGeometry(DebugRenderer* debug, bool depthTest)
 {
-    if (debug && physicsWorld_ && constraint_)
-    {
-        physicsWorld_->SetDebugRenderer(debug);
-        physicsWorld_->SetDebugDepthTest(depthTest);
-        physicsWorld_->GetWorld()->debugDrawConstraint(constraint_.get());
-        physicsWorld_->SetDebugRenderer(nullptr);
-    }
+    // stub: a later step draws the Jolt constraint.
 }
 
 void Constraint::SetConstraintType(ConstraintType type)
@@ -233,22 +218,8 @@ void Constraint::SetOtherAxis(const Vector3& axis)
 
 void Constraint::SetWorldPosition(const Vector3& position)
 {
-    if (constraint_)
-    {
-        btTransform ownBodyInverse = constraint_->getRigidBodyA().getWorldTransform().inverse();
-        btTransform otherBodyInverse = constraint_->getRigidBodyB().getWorldTransform().inverse();
-        btVector3 worldPos = ToBtVector3(position);
-        position_ = (ToVector3(ownBodyInverse * worldPos) + ownBody_->GetCenterOfMass()) / cachedWorldScale_;
-        otherPosition_ = ToVector3(otherBodyInverse * worldPos);
-        if (otherBody_)
-        {
-            otherPosition_ += otherBody_->GetCenterOfMass();
-            otherPosition_ /= otherBody_->GetNode()->GetWorldScale();
-        }
-        ApplyFrames();
-    }
-    else
-        URHO3D_LOGWARNING("Constraint not created, world position could not be stored");
+    // stub: a later step calculates the frames from the Jolt bodies.
+    URHO3D_LOGWARNING("Constraint not created, world position could not be stored");
 }
 
 void Constraint::SetHighLimit(const Vector2& limit)
@@ -302,82 +273,25 @@ void Constraint::SetDisableCollision(bool disable)
 
 Vector3 Constraint::GetWorldPosition() const
 {
-    if (constraint_)
-    {
-        btTransform ownBody = constraint_->getRigidBodyA().getWorldTransform();
-        return ToVector3(ownBody * ToBtVector3(position_ * cachedWorldScale_ - ownBody_->GetCenterOfMass()));
-    }
-    else
-        return Vector3::ZERO;
+    // stub: a later step reads the position from the Jolt bodies.
+    return Vector3::ZERO;
 }
 
 void Constraint::ReleaseConstraint()
 {
-    if (constraint_)
-    {
-        if (ownBody_)
-            ownBody_->RemoveConstraint(this);
-        if (otherBody_)
-            otherBody_->RemoveConstraint(this);
-
-        if (physicsWorld_)
-            physicsWorld_->GetWorld()->removeConstraint(constraint_.get());
-
-        constraint_.reset();
-    }
+    if (ownBody_)
+        ownBody_->RemoveConstraint(this);
+    if (otherBody_)
+        otherBody_->RemoveConstraint(this);
 }
 
 void Constraint::ApplyFrames()
 {
-    if (!constraint_ || !node_ || (otherBody_ && !otherBody_->GetNode()))
+    if (!node_)
         return;
 
+    // stub: a later step applies the frames to the Jolt constraint.
     cachedWorldScale_ = node_->GetWorldScale();
-
-    Vector3 ownBodyScaledPosition = position_ * cachedWorldScale_ - ownBody_->GetCenterOfMass();
-    Vector3 otherBodyScaledPosition =
-        otherBody_ ? otherPosition_ * otherBody_->GetNode()->GetWorldScale() - otherBody_->GetCenterOfMass() : otherPosition_;
-
-    switch (constraint_->getConstraintType())
-    {
-    case POINT2POINT_CONSTRAINT_TYPE:
-        {
-            auto* pointConstraint = static_cast<btPoint2PointConstraint*>(constraint_.get());
-            pointConstraint->setPivotA(ToBtVector3(ownBodyScaledPosition));
-            pointConstraint->setPivotB(ToBtVector3(otherBodyScaledPosition));
-        }
-        break;
-
-    case HINGE_CONSTRAINT_TYPE:
-        {
-            auto* hingeConstraint = static_cast<btHingeConstraint*>(constraint_.get());
-            btTransform ownFrame(ToBtQuaternion(rotation_), ToBtVector3(ownBodyScaledPosition));
-            btTransform otherFrame(ToBtQuaternion(otherRotation_), ToBtVector3(otherBodyScaledPosition));
-            hingeConstraint->setFrames(ownFrame, otherFrame);
-        }
-        break;
-
-    case SLIDER_CONSTRAINT_TYPE:
-        {
-            auto* sliderConstraint = static_cast<btSliderConstraint*>(constraint_.get());
-            btTransform ownFrame(ToBtQuaternion(rotation_), ToBtVector3(ownBodyScaledPosition));
-            btTransform otherFrame(ToBtQuaternion(otherRotation_), ToBtVector3(otherBodyScaledPosition));
-            sliderConstraint->setFrames(ownFrame, otherFrame);
-        }
-        break;
-
-    case CONETWIST_CONSTRAINT_TYPE:
-        {
-            auto* coneTwistConstraint = static_cast<btConeTwistConstraint*>(constraint_.get());
-            btTransform ownFrame(ToBtQuaternion(rotation_), ToBtVector3(ownBodyScaledPosition));
-            btTransform otherFrame(ToBtQuaternion(otherRotation_), ToBtVector3(otherBodyScaledPosition));
-            coneTwistConstraint->setFrames(ownFrame, otherFrame);
-        }
-        break;
-
-    default:
-        break;
-    }
 }
 
 void Constraint::OnNodeSet(Node* previousNode, Node* currentNode)
@@ -431,72 +345,18 @@ void Constraint::CreateConstraint()
     ReleaseConstraint();
 
     ownBody_ = GetComponent<RigidBody>();
-    btRigidBody* ownBody = ownBody_ ? ownBody_->GetBody() : nullptr;
-    btRigidBody* otherBody = otherBody_ ? otherBody_->GetBody() : nullptr;
 
     // If no physics world available now mark for retry later
-    if (!physicsWorld_ || !ownBody)
+    if (!physicsWorld_ || !ownBody_ || !ownBody_->GetBody())
     {
         retryCreation_ = true;
         return;
     }
 
-    if (!otherBody)
-        otherBody = &btTypedConstraint::getFixedBody();
-
-    Vector3 ownBodyScaledPosition = position_ * cachedWorldScale_ - ownBody_->GetCenterOfMass();
-    Vector3 otherBodyScaledPosition = otherBody_ ? otherPosition_ * otherBody_->GetNode()->GetWorldScale() -
-                                                   otherBody_->GetCenterOfMass() : otherPosition_;
-
-    switch (constraintType_)
-    {
-    case CONSTRAINT_POINT:
-        {
-            constraint_ = ea::make_unique<btPoint2PointConstraint>(*ownBody, *otherBody, ToBtVector3(ownBodyScaledPosition),
-                ToBtVector3(otherBodyScaledPosition));
-        }
-        break;
-
-    case CONSTRAINT_HINGE:
-        {
-            btTransform ownFrame(ToBtQuaternion(rotation_), ToBtVector3(ownBodyScaledPosition));
-            btTransform otherFrame(ToBtQuaternion(otherRotation_), ToBtVector3(otherBodyScaledPosition));
-            constraint_ = ea::make_unique<btHingeConstraint>(*ownBody, *otherBody, ownFrame, otherFrame);
-        }
-        break;
-
-    case CONSTRAINT_SLIDER:
-        {
-            btTransform ownFrame(ToBtQuaternion(rotation_), ToBtVector3(ownBodyScaledPosition));
-            btTransform otherFrame(ToBtQuaternion(otherRotation_), ToBtVector3(otherBodyScaledPosition));
-            constraint_ = ea::make_unique<btSliderConstraint>(*ownBody, *otherBody, ownFrame, otherFrame, false);
-        }
-        break;
-
-    case CONSTRAINT_CONETWIST:
-        {
-            btTransform ownFrame(ToBtQuaternion(rotation_), ToBtVector3(ownBodyScaledPosition));
-            btTransform otherFrame(ToBtQuaternion(otherRotation_), ToBtVector3(otherBodyScaledPosition));
-            constraint_ = ea::make_unique<btConeTwistConstraint>(*ownBody, *otherBody, ownFrame, otherFrame);
-        }
-        break;
-
-    default:
-        break;
-    }
-
-    if (constraint_)
-    {
-        constraint_->setUserConstraintPtr(this);
-        constraint_->setEnabled(IsEnabledEffective());
-        ownBody_->AddConstraint(this);
-        if (otherBody_)
-            otherBody_->AddConstraint(this);
-
-        ApplyLimits();
-
-        physicsWorld_->GetWorld()->addConstraint(constraint_.get(), disableCollision_);
-    }
+    // stub: a later step creates the Jolt constraint. Only the body references are kept now.
+    ownBody_->AddConstraint(this);
+    if (otherBody_)
+        otherBody_->AddConstraint(this);
 
     recreateConstraint_ = false;
     framesDirty_ = false;
@@ -505,56 +365,14 @@ void Constraint::CreateConstraint()
 
 void Constraint::ApplyLimits()
 {
-    if (!constraint_)
-        return;
-
-    switch (constraint_->getConstraintType())
-    {
-    case HINGE_CONSTRAINT_TYPE:
-        {
-            auto* hingeConstraint = static_cast<btHingeConstraint*>(constraint_.get());
-            hingeConstraint->setLimit(lowLimit_.x_ * M_DEGTORAD, highLimit_.x_ * M_DEGTORAD);
-        }
-        break;
-
-    case SLIDER_CONSTRAINT_TYPE:
-        {
-            auto* sliderConstraint = static_cast<btSliderConstraint*>(constraint_.get());
-            sliderConstraint->setUpperLinLimit(highLimit_.x_);
-            sliderConstraint->setUpperAngLimit(highLimit_.y_ * M_DEGTORAD);
-            sliderConstraint->setLowerLinLimit(lowLimit_.x_);
-            sliderConstraint->setLowerAngLimit(lowLimit_.y_ * M_DEGTORAD);
-        }
-        break;
-
-    case CONETWIST_CONSTRAINT_TYPE:
-        {
-            auto* coneTwistConstraint = static_cast<btConeTwistConstraint*>(constraint_.get());
-            coneTwistConstraint->setLimit(highLimit_.y_ * M_DEGTORAD, highLimit_.y_ * M_DEGTORAD, highLimit_.x_ * M_DEGTORAD);
-        }
-        break;
-
-    default:
-        break;
-    }
-
-    if (erp_ != 0.0f)
-        constraint_->setParam(BT_CONSTRAINT_STOP_ERP, erp_);
-    if (cfm_ != 0.0f)
-        constraint_->setParam(BT_CONSTRAINT_STOP_CFM, cfm_);
+    // stub: a later step applies the limits to the Jolt constraint. ERP and CFM have no Jolt equivalent.
 }
 
 void Constraint::AdjustOtherBodyPosition()
 {
     // Convenience for editing static constraints: if not connected to another body, adjust world position to match local
-    // (when deserializing, the proper other body position will be read after own position, so this calculation is safely
-    // overridden and does not accumulate constraint error
-    if (constraint_ && !otherBody_)
-    {
-        btTransform ownBody = constraint_->getRigidBodyA().getWorldTransform();
-        btVector3 worldPos = ownBody * ToBtVector3(position_ * cachedWorldScale_ - ownBody_->GetCenterOfMass());
-        otherPosition_ = ToVector3(worldPos);
-    }
+    if (ownBody_ && !otherBody_ && node_)
+        otherPosition_ = ownBody_->GetPosition() + ownBody_->GetRotation() * (position_ * cachedWorldScale_);
 
     MarkFramesDirty();
 }

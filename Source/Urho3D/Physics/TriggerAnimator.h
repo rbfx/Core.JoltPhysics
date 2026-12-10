@@ -4,6 +4,8 @@
 
 #pragma once
 
+#include "Urho3D/Physics/_Plugin.h"
+
 #include "Urho3D/Scene/Component.h"
 #include "Urho3D/Graphics/Animation.h"
 
@@ -12,7 +14,7 @@
 namespace Urho3D
 {
 /// %Component that runs animation when triggered.
-class URHO3D_API TriggerAnimator : public Component
+class PLUGIN_RBFXJOLT_API TriggerAnimator : public Component
 {
     URHO3D_OBJECT(TriggerAnimator, Component)
 

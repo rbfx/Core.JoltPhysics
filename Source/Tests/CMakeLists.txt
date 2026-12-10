@@ -2,7 +2,17 @@
 # This work is licensed under the terms of the MIT license.
 # For a copy, see <https://opensource.org/licenses/MIT> or the accompanying LICENSE file.
 
-add_executable (Tests.Jolt TestMain.cpp TestJolt.cpp)
+add_executable (Tests.Jolt
+    TestCommon.h
+    TestMain.cpp
+    TestJolt.cpp
+    TestWorld.cpp
+    TestShapes.cpp
+    TestConstraint.cpp
+    TestCharacter.cpp
+    TestVehicle.cpp
+    TestEvents.cpp
+)
 target_link_libraries (Tests.Jolt PRIVATE Plugin.Jolt catch2)
 target_compile_features (Tests.Jolt PRIVATE cxx_std_17)
 

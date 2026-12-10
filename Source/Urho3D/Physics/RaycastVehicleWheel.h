@@ -5,6 +5,8 @@
 
 #pragma once
 
+#include "Urho3D/Physics/_Plugin.h"
+
 #include "Urho3D/Scene/Component.h"
 
 namespace Urho3D
@@ -13,7 +15,7 @@ struct RaycastVehicleData;
 
 class RaycastVehicle;
 
-class URHO3D_API RaycastVehicleWheel : public Component
+class PLUGIN_RBFXJOLT_API RaycastVehicleWheel : public Component
 {
     URHO3D_OBJECT(RaycastVehicleWheel, Component);
 

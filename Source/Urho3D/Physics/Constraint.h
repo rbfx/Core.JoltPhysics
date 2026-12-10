@@ -5,10 +5,15 @@
 
 #pragma once
 
+#include "Urho3D/Physics/_Plugin.h"
+
 #include "Urho3D/Math/Vector3.h"
 #include "Urho3D/Scene/Component.h"
 
-class btTypedConstraint;
+namespace JPH
+{
+class Constraint;
+}
 
 namespace Urho3D
 {
@@ -26,7 +31,7 @@ class PhysicsWorld;
 class RigidBody;
 
 /// Physics constraint component. Connects two rigid bodies together, or one rigid body to a static point.
-class URHO3D_API Constraint : public Component
+class PLUGIN_RBFXJOLT_API Constraint : public Component
 {
     URHO3D_OBJECT(Constraint, Component);
 
@@ -96,8 +101,8 @@ public:
     /// Return physics world.
     PhysicsWorld* GetPhysicsWorld() const { return physicsWorld_; }
 
-    /// Return Bullet constraint.
-    btTypedConstraint* GetConstraint() const { return constraint_.get(); }
+    /// Return Jolt constraint.
+    JPH::Constraint* GetConstraint() const { return constraint_; }
 
     /// Return constraint type.
     /// @property
@@ -182,8 +187,8 @@ private:
     WeakPtr<RigidBody> ownBody_;
     /// Other rigid body.
     WeakPtr<RigidBody> otherBody_;
-    /// Bullet constraint.
-    ea::unique_ptr<btTypedConstraint> constraint_;
+    /// Jolt constraint. A later step creates it.
+    JPH::Constraint* constraint_{};
     /// Constraint type.
     ConstraintType constraintType_;
     /// Constraint position.

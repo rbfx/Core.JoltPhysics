@@ -3,8 +3,8 @@
 // For a copy, see <https://opensource.org/licenses/MIT> or the accompanying LICENSE file.
 
 #include "Urho3D/Physics/PhysicsUtils.h"
+#include "Urho3D/Physics/PhysicsWorld.h"
 
-#include <Jolt/Core/Factory.h>
 #include <Jolt/Core/JobSystemSingleThreaded.h>
 #include <Jolt/Core/TempAllocator.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
@@ -13,7 +13,6 @@
 #include <Jolt/Physics/Collision/ObjectLayerPairFilterTable.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
 #include <Jolt/Physics/PhysicsSystem.h>
-#include <Jolt/RegisterTypes.h>
 
 #include <catch2/catch_amalgamated.hpp>
 
@@ -30,10 +29,8 @@ TEST_CASE("Math types convert between rbfx and Jolt", "[jolt]")
 
 TEST_CASE("A sphere falls in a Jolt physics system", "[jolt]")
 {
-    JPH::RegisterDefaultAllocator();
-    JPH::Factory factory;
-    JPH::Factory::sInstance = &factory;
-    JPH::RegisterTypes();
+    // The plugin owns the global Jolt state, it stays alive for the other tests
+    InitializeJolt();
 
     {
         JPH::BroadPhaseLayerInterfaceTable layers(1, 1);
@@ -59,7 +56,4 @@ TEST_CASE("A sphere falls in a Jolt physics system", "[jolt]")
         bodies.RemoveBody(sphere);
         bodies.DestroyBody(sphere);
     }
-
-    JPH::UnregisterTypes();
-    JPH::Factory::sInstance = nullptr;
 }
