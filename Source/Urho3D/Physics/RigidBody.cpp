@@ -696,8 +696,10 @@ void RigidBody::ApplyMassProperties()
         properties.ScaleToMass(mass);
     else
     {
-        properties.mMass = mass;
-        properties.mInertia = JPH::Mat44::sScale(mass);
+        // Mesh shapes give no mass. Use the inertia of the bounding box. A minimum size handles flat meshes
+        const JPH::Vec3 size = JPH::Vec3::sMax(compoundShape_->GetLocalBounds().GetSize(), JPH::Vec3::sReplicate(0.01f));
+        properties.SetMassAndInertiaOfSolidBox(size, 1000.0f);
+        properties.ScaleToMass(mass);
     }
 
     // Jolt forbids EAllowedDOFs::None. A body with all axes locked becomes kinematic in ApplyBodySettings()
