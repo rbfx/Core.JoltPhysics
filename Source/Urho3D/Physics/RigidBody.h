@@ -32,7 +32,7 @@ enum CollisionEventMode
 };
 
 /// Physics rigid body component.
-class PLUGIN_RBFXJOLT_API RigidBody : public Component
+class PLUGIN_CORE_JOLTPHYSICS_API RigidBody : public Component
 {
     URHO3D_OBJECT(RigidBody, Component);
 

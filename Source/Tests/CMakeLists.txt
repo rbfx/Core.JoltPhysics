@@ -20,7 +20,7 @@ add_executable (Tests.Jolt
     Replica/PredictedKinematicController.cpp
     Replica/PhysicsTickSynchronizer.cpp
 )
-target_link_libraries (Tests.Jolt PRIVATE Plugin.Jolt catch2)
+target_link_libraries (Tests.Jolt PRIVATE Plugin.Core.JoltPhysics catch2)
 target_compile_features (Tests.Jolt PRIVATE cxx_std_17)
 
 add_test (NAME Tests.Jolt COMMAND Tests.Jolt)

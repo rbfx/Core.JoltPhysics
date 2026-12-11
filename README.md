@@ -80,8 +80,8 @@ cmake-build/dev/bin/RelWithDebInfo/JoltSamples --sample AdvancedNetworking Conne
 
 ## Use
 
-Load `Plugin.Jolt` as an rbfx plugin. The plugin registers the physics components.
-As an alternative, link `Plugin.Jolt` to the application and call `RegisterPhysicsLibrary(context)`.
+Load `Plugin.Core.JoltPhysics` as an rbfx plugin. The plugin registers the physics components.
+As an alternative, link `Plugin.Core.JoltPhysics` to the application and call `RegisterPhysicsLibrary(context)`.
 Include the headers as `Urho3D/Physics/*.h` from the `Source` directory of this project.
 
 The network prediction is supported: `PredictedKinematicController` and physics tick synchronization.

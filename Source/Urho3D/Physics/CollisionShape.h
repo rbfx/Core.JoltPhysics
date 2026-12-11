@@ -95,7 +95,7 @@ struct HeightfieldData : public CollisionGeometryData
 };
 
 /// Physics collision shape component.
-class PLUGIN_RBFXJOLT_API CollisionShape : public Component
+class PLUGIN_CORE_JOLTPHYSICS_API CollisionShape : public Component
 {
     URHO3D_OBJECT(CollisionShape, Component);
 

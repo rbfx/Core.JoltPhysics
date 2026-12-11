@@ -21,7 +21,7 @@ namespace Urho3D
 class PhysicsWorld;
 class DebugRenderer;
 
-class PLUGIN_RBFXJOLT_API KinematicCharacterController : public Component
+class PLUGIN_CORE_JOLTPHYSICS_API KinematicCharacterController : public Component
 {
     URHO3D_OBJECT(KinematicCharacterController, Component);
 

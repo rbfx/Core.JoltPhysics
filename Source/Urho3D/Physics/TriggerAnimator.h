@@ -14,7 +14,7 @@
 namespace Urho3D
 {
 /// %Component that runs animation when triggered.
-class PLUGIN_RBFXJOLT_API TriggerAnimator : public Component
+class PLUGIN_CORE_JOLTPHYSICS_API TriggerAnimator : public Component
 {
     URHO3D_OBJECT(TriggerAnimator, Component)
 

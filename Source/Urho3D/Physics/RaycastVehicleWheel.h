@@ -15,7 +15,7 @@ struct RaycastVehicleData;
 
 class RaycastVehicle;
 
-class PLUGIN_RBFXJOLT_API RaycastVehicleWheel : public Component
+class PLUGIN_CORE_JOLTPHYSICS_API RaycastVehicleWheel : public Component
 {
     URHO3D_OBJECT(RaycastVehicleWheel, Component);
 

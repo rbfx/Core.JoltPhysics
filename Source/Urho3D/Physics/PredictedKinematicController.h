@@ -32,7 +32,7 @@ struct PredictedKinematicControllerFrame
 
 /// Kinematic controller of the player replicated over network.
 /// Input will be silently ignored if the client is not allowed to send it.
-class PLUGIN_RBFXJOLT_API PredictedKinematicController : public BaseFeedbackBehavior<PredictedKinematicControllerFrame>
+class PLUGIN_CORE_JOLTPHYSICS_API PredictedKinematicController : public BaseFeedbackBehavior<PredictedKinematicControllerFrame>
 {
     URHO3D_OBJECT(PredictedKinematicController, BaseFeedbackBehavior<PredictedKinematicControllerFrame>);
 

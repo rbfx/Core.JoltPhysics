@@ -4,7 +4,7 @@
 
 file (GLOB_RECURSE SOURCE_FILES CONFIGURE_DEPENDS *.cpp *.h)
 add_executable (JoltSamples ${SOURCE_FILES})
-target_link_libraries (JoltSamples PRIVATE Plugin.Jolt)
+target_link_libraries (JoltSamples PRIVATE Plugin.Core.JoltPhysics)
 target_include_directories (JoltSamples PRIVATE .)
 target_compile_features (JoltSamples PRIVATE cxx_std_17)
 # The resources of the samples are in the engine SDK.

@@ -15,7 +15,7 @@ namespace Urho3D
 {
 struct RaycastVehicleData;
 
-class PLUGIN_RBFXJOLT_API RaycastVehicle : public LogicComponent
+class PLUGIN_CORE_JOLTPHYSICS_API RaycastVehicle : public LogicComponent
 {
     URHO3D_OBJECT(RaycastVehicle, LogicComponent);
 

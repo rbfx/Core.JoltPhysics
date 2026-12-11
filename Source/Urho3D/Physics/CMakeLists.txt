@@ -30,8 +30,8 @@ set (SOURCE_FILES
     TriggerAnimator.h
 )
 
-add_plugin (Plugin.Jolt "${SOURCE_FILES}")
+add_plugin (Plugin.Core.JoltPhysics "${SOURCE_FILES}")
 
-target_include_directories (Plugin.Jolt PUBLIC $<BUILD_INTERFACE:${RbfxJolt_SOURCE_DIR}/Source>)
-target_compile_features (Plugin.Jolt PUBLIC cxx_std_17)
-target_link_libraries (Plugin.Jolt PUBLIC Urho3D Jolt)
+target_include_directories (Plugin.Core.JoltPhysics PUBLIC $<BUILD_INTERFACE:${RbfxJolt_SOURCE_DIR}/Source>)
+target_compile_features (Plugin.Core.JoltPhysics PUBLIC cxx_std_17)
+target_link_libraries (Plugin.Core.JoltPhysics PUBLIC Urho3D Jolt)

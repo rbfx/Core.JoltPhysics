@@ -39,7 +39,7 @@ class PhysicsWorld;
 class RigidBody;
 
 /// Physics constraint component. Connects two rigid bodies together, or one rigid body to a static point.
-class PLUGIN_RBFXJOLT_API Constraint : public Component
+class PLUGIN_CORE_JOLTPHYSICS_API Constraint : public Component
 {
     URHO3D_OBJECT(Constraint, Component);
 

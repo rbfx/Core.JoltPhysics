@@ -50,7 +50,7 @@ class XMLElement;
 struct CollisionGeometryData;
 
 /// Physics raycast hit.
-struct PLUGIN_RBFXJOLT_API PhysicsRaycastResult
+struct PLUGIN_CORE_JOLTPHYSICS_API PhysicsRaycastResult
 {
     /// Test for inequality, added to prevent GCC from complaining.
     bool operator !=(const PhysicsRaycastResult& rhs) const
@@ -126,7 +126,7 @@ static const int DEFAULT_FPS = 60;
 static const float DEFAULT_MAX_NETWORK_ANGULAR_VELOCITY = 100.0f;
 
 /// Physics simulation world component. Should be added only to the root scene node.
-class PLUGIN_RBFXJOLT_API PhysicsWorld : public Component
+class PLUGIN_CORE_JOLTPHYSICS_API PhysicsWorld : public Component
 {
     URHO3D_OBJECT(PhysicsWorld, Component);
 
@@ -406,12 +406,12 @@ private:
 
 /// Register Physics library objects.
 /// @nobind
-void PLUGIN_RBFXJOLT_API RegisterPhysicsLibrary(Context* context);
+void PLUGIN_CORE_JOLTPHYSICS_API RegisterPhysicsLibrary(Context* context);
 /// Register Physics library objects in a plugin.
 /// @nobind
-void PLUGIN_RBFXJOLT_API RegisterPhysicsLibrary(PluginApplication& plugin);
+void PLUGIN_CORE_JOLTPHYSICS_API RegisterPhysicsLibrary(PluginApplication& plugin);
 /// Set up the global Jolt state: allocator, factory and types. It is safe to call more than once.
 /// @nobind
-void PLUGIN_RBFXJOLT_API InitializeJolt();
+void PLUGIN_CORE_JOLTPHYSICS_API InitializeJolt();
 
 }

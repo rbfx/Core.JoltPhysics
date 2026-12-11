@@ -25,7 +25,7 @@ struct CollisionGeometryData : public RefCounted
 };
 
 /// Cache of collision geometry data.
-class PLUGIN_RBFXJOLT_API CollisionGeometryDataCache : public Object
+class PLUGIN_CORE_JOLTPHYSICS_API CollisionGeometryDataCache : public Object
 {
     URHO3D_OBJECT(CollisionGeometryDataCache, Object);
 
