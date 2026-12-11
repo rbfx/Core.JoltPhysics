@@ -146,6 +146,7 @@ The sample `JoltSamples --sample ContactHooks` shows a conveyor belt and a one-w
 - CCD ignores back faces.
 - A linear or angular factor locks an axis (0) or leaves it free. There are no partial factors.
 - Split impulse is stored only.
+- Internal Edge Utility is stored only.
 - `PhysicsWorld::UpdateCollisions` finds no new contacts and sends no events. Queries see moved bodies.
 - Constraint ERP and CFM apply only to the linear limits of hinge and slider constraints, and only when CFM > 0.
 - The angular velocity of `KinematicCharacterController` does not rotate its shape.

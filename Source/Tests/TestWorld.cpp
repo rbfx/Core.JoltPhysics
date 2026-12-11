@@ -364,3 +364,72 @@ TEST_CASE("A ray hits a moved body after UpdateCollisions with no step", "[world
     world->RaycastSingle(result, Ray(Vector3(20.0f, 5.0f, 0.0f), Vector3::DOWN), 10.0f);
     CHECK(result.body_ == box);
 }
+
+TEST_CASE("Damping gives the Bullet result for each step length", "[world]")
+{
+    const float timeStep = GENERATE(1.0f / 60.0f, 1.0f / 10.0f);
+    const float damping = GENERATE(0.0f, 0.5f, 1.0f, 2.0f);
+
+    auto context = Tests::MakePhysicsTestContext();
+    auto scene = MakeShared<Scene>(context);
+    auto* world = scene->CreateComponent<PhysicsWorld>();
+
+    RigidBody* box = CreateBox(scene, Vector3::ZERO, Vector3::ONE, 1.0f);
+    box->SetUseGravity(false);
+    box->SetLinearDamping(damping);
+    box->SetAngularDamping(damping);
+    box->SetLinearVelocity(Vector3(10.0f, 0.0f, 0.0f));
+    box->SetAngularVelocity(Vector3(0.0f, 4.0f, 0.0f));
+
+    // One second of simulation
+    const unsigned numSteps = RoundToInt(1.0f / timeStep);
+    for (unsigned i = 0; i < numSteps; ++i)
+        world->CustomUpdate(1, timeStep, 0.0f, ea::nullopt);
+
+    const float factor = 1.0f - Min(damping, 1.0f);
+    CHECK(box->GetLinearVelocity().x_ == Catch::Approx(10.0f * factor).margin(0.001f));
+    CHECK(box->GetAngularVelocity().y_ == Catch::Approx(4.0f * factor).margin(0.001f));
+    CHECK(box->GetLinearDamping() == damping);
+    CHECK(box->GetAngularDamping() == damping);
+}
+
+TEST_CASE("Damping applies before gravity as in Bullet", "[world]")
+{
+    auto context = Tests::MakePhysicsTestContext();
+    auto scene = MakeShared<Scene>(context);
+    auto* world = scene->CreateComponent<PhysicsWorld>();
+
+    RigidBody* box = CreateBox(scene, Vector3::ZERO, Vector3::ONE, 1.0f);
+    box->SetLinearDamping(0.5f);
+    box->SetLinearVelocity(Vector3(0.0f, 10.0f, 0.0f));
+    world->CustomUpdate(1, 0.1f, 0.0f, ea::nullopt);
+
+    const float expected = 10.0f * Pow(0.5f, 0.1f) + world->GetGravity().y_ * 0.1f;
+    CHECK(box->GetLinearVelocity().y_ == Catch::Approx(expected).margin(0.001f));
+}
+
+TEST_CASE("A kinematic body does not sleep", "[world]")
+{
+    const float mass = GENERATE(0.0f, 1.0f);
+
+    auto context = Tests::MakePhysicsTestContext();
+    auto scene = MakeShared<Scene>(context);
+    auto* world = scene->CreateComponent<PhysicsWorld>();
+
+    RigidBody* box = CreateBox(scene, Vector3::ZERO, Vector3::ONE, mass);
+    box->SetKinematic(true);
+    CHECK(box->IsActive());
+
+    Tests::StepPhysics(world, 300);
+    CHECK(box->IsActive());
+
+    box->SetEnabled(false);
+    box->SetEnabled(true);
+    CHECK(box->IsActive());
+
+    // A body that is not kinematic can sleep again
+    box->SetKinematic(false);
+    box->SetUseGravity(false);
+    Tests::StepPhysics(world, 300);
+    CHECK_FALSE(box->IsActive());
+}

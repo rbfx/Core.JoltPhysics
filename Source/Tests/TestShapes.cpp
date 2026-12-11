@@ -13,6 +13,7 @@
 #include <Urho3D/Graphics/Terrain.h>
 #include <Urho3D/Graphics/TerrainPatch.h>
 #include <Urho3D/Graphics/VertexBuffer.h>
+#include <Urho3D/Math/Ray.h>
 #include <Urho3D/Resource/Image.h>
 
 #include <catch2/catch_amalgamated.hpp>
@@ -180,4 +181,19 @@ TEST_CASE_METHOD(ShapeTest, "Bad indices and draw ranges are skipped", "[shapes]
     longVertices->GetGeometry(0, 0)->SetDrawRange(TRIANGLE_LIST, 0, 3, 0, 100000, false);
     shape->SetConvexHull(longVertices);
     CHECK_FALSE(shape->GetCollisionShape());
+}
+
+TEST_CASE_METHOD(ShapeTest, "A static plane has no practical edge", "[shapes]")
+{
+    CollisionShape* plane = CreateShapeBody(scene_, Vector3::ZERO, 0.0f);
+    plane->SetStaticPlane();
+
+    for (const float x : {1500.0f, -50000.0f})
+    {
+        PhysicsRaycastResult result;
+        world_->RaycastSingle(result, Ray(Vector3(x, 10.0f, x), Vector3::DOWN), 20.0f);
+        CHECK(result.body_ == plane->GetComponent<RigidBody>());
+        CHECK(result.distance_ == Catch::Approx(10.0f).margin(0.01f));
+        CHECK(DropSphere(scene_, Vector3(x, 3.0f, x)).y_ == Catch::Approx(0.5f).margin(0.05f));
+    }
 }

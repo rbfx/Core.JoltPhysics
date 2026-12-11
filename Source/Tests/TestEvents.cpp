@@ -328,3 +328,20 @@ TEST_CASE("Rolling friction stops a rolling ball", "[events]")
     CHECK(RollBall(0.2f) < 0.05f);
     CHECK(RollBall(0.0f) > 1.0f);
 }
+
+TEST_CASE("A resting kinematic body continues to send trigger contacts", "[events]")
+{
+    auto context = Tests::MakePhysicsTestContext();
+    auto scene = MakeShared<Scene>(context);
+    auto* world = scene->CreateComponent<PhysicsWorld>();
+    EventLog log(context, world);
+
+    CreateBox(scene, "Trigger", Vector3::ZERO, Vector3::ONE, 0.0f)->SetTrigger(true);
+    CreateBox(scene, "Box", Vector3::ZERO, Vector3::ONE, 1.0f)->SetKinematic(true);
+
+    Tests::StepPhysics(world, 300);
+    const unsigned numContacts = log.Count("stay");
+    Tests::StepPhysics(world, 10);
+    CHECK(log.Count("stay") >= numContacts + 9);
+    CHECK(log.Count("end") == 0);
+}

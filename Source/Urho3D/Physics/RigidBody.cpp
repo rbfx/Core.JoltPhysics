@@ -402,9 +402,8 @@ void RigidBody::SetLinearRestThreshold(float threshold)
 
 void RigidBody::SetLinearDamping(float damping)
 {
-    linearDamping_ = Max(damping, 0.0f);
-    if (body_)
-        body_->GetMotionPropertiesUnchecked()->SetLinearDamping(linearDamping_);
+    // PreStepSimulation() applies the damping
+    linearDamping_ = damping;
 }
 
 void RigidBody::SetAngularVelocity(const Vector3& velocity)
@@ -437,9 +436,8 @@ void RigidBody::SetAngularRestThreshold(float threshold)
 
 void RigidBody::SetAngularDamping(float damping)
 {
-    angularDamping_ = Max(damping, 0.0f);
-    if (body_)
-        body_->GetMotionPropertiesUnchecked()->SetAngularDamping(angularDamping_);
+    // PreStepSimulation() applies the damping
+    angularDamping_ = damping;
 }
 
 void RigidBody::SetFriction(float friction)
@@ -534,7 +532,7 @@ void RigidBody::ResetForces()
 
 void RigidBody::Activate()
 {
-    if (JPH::BodyInterface* bodyInterface = GetBodyInterface(body_, physicsWorld_); bodyInterface && inWorld_ && mass_ > 0.0f)
+    if (JPH::BodyInterface* bodyInterface = GetBodyInterface(body_, physicsWorld_); bodyInterface && inWorld_ && (mass_ > 0.0f || kinematic_))
         bodyInterface->ActivateBody(body_->GetID());
 }
 
@@ -761,12 +759,13 @@ void RigidBody::ApplyBodySettings()
     // The original physics reports contacts of kinematic and locked bodies with static bodies
     body_->SetCollideKinematicVsNonDynamic(motionType == JPH::EMotionType::Kinematic);
     body_->SetCollisionGroup(JPH::CollisionGroup(physicsWorld_->GetGroupFilter(), collisionLayer_, collisionMask_));
-    // A zero rest threshold means "never sleep" in the original physics
-    body_->SetAllowSleeping(linearRestThreshold_ != 0.0f && angularRestThreshold_ != 0.0f);
+    // A zero rest threshold means "never sleep" in the original physics. A kinematic body never sleeps there
+    body_->SetAllowSleeping(!kinematic_ && linearRestThreshold_ != 0.0f && angularRestThreshold_ != 0.0f);
     body_->SetFriction(friction_);
     body_->SetRestitution(restitution_);
-    body_->GetMotionPropertiesUnchecked()->SetLinearDamping(linearDamping_);
-    body_->GetMotionPropertiesUnchecked()->SetAngularDamping(angularDamping_);
+    // Jolt damping is v *= 1 - d * dt, which is not the original result: PreStepSimulation() applies it
+    body_->GetMotionPropertiesUnchecked()->SetLinearDamping(0.0f);
+    body_->GetMotionPropertiesUnchecked()->SetAngularDamping(0.0f);
 }
 
 void RigidBody::UpdateGravity()
@@ -788,8 +787,14 @@ void RigidBody::PreStepSimulation(float timeStep)
             body_->GetID(), ToJoltVec3(node_->GetWorldPosition()), ToJoltQuat(node_->GetWorldRotation().Normalized()), timeStep);
         hasSimulated_ = true;
     }
-    else if (mass_ > 0.0f && useGravity_ && gravityOverride_ != Vector3::ZERO && body_->IsActive())
-        bodyInterface->AddForce(body_->GetID(), ToJoltVec3(gravityOverride_ * mass_), JPH::EActivation::DontActivate);
+    else if (body_->IsDynamic() && body_->IsActive())
+    {
+        // The original physics damps the velocity before it adds the gravity and the forces
+        body_->SetLinearVelocity(body_->GetLinearVelocity() * Pow(1.0f - Clamp(linearDamping_, 0.0f, 1.0f), timeStep));
+        body_->SetAngularVelocity(body_->GetAngularVelocity() * Pow(1.0f - Clamp(angularDamping_, 0.0f, 1.0f), timeStep));
+        if (useGravity_ && gravityOverride_ != Vector3::ZERO)
+            bodyInterface->AddForce(body_->GetID(), ToJoltVec3(gravityOverride_ * mass_), JPH::EActivation::DontActivate);
+    }
 }
 
 void RigidBody::CaptureSimulationPose()
@@ -953,13 +958,13 @@ void RigidBody::AddBodyToWorld()
         // Restore the velocities that the removal from the world or the static state did not keep
         SetLinearVelocity(linearVelocity_);
         SetAngularVelocity(angularVelocity_);
-        Activate();
     }
     else
     {
         SetLinearVelocity(Vector3::ZERO);
         SetAngularVelocity(Vector3::ZERO);
     }
+    Activate();
 }
 
 void RigidBody::RemoveBodyFromWorld()

@@ -985,7 +985,12 @@ void CollisionShape::UpdateShape()
             break;
 
         case SHAPE_STATICPLANE:
-            SetJoltShape(CreateJoltShape(JPH::PlaneShapeSettings(JPH::Plane(JPH::Vec3::sAxisY(), 0.0f)), Vector3::ONE));
+            {
+                // The original plane is infinite. The half extent only sets the bounds, the collision uses the plane equation
+                constexpr float halfExtent = 1e6f;
+                const JPH::PlaneShapeSettings plane(JPH::Plane(JPH::Vec3::sAxisY(), 0.0f), nullptr, halfExtent);
+                SetJoltShape(CreateJoltShape(plane, Vector3::ONE));
+            }
             break;
 
         case SHAPE_CYLINDER:
