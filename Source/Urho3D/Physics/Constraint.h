@@ -225,6 +225,8 @@ private:
     void ReleaseJoint();
     void ActivateBodies();
     void InvalidateContacts();
+    /// Forget the solver impulses of the previous motor command.
+    void ResetMotorImpulses();
     /// Apply the motor settings to the Jolt constraint and wake the bodies.
     void ApplyMotor();
     /// Adjust other body position.

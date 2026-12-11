@@ -317,6 +317,7 @@ void Constraint::SetMotorMode(ConstraintMotorMode mode)
     if (mode != motorMode_)
     {
         motorMode_ = mode;
+        ResetMotorImpulses();
         ApplyMotor();
     }
 }
@@ -326,6 +327,7 @@ void Constraint::SetMotorTargetVelocity(float velocity)
     if (velocity != motorTargetVelocity_)
     {
         motorTargetVelocity_ = velocity;
+        ResetMotorImpulses();
         ApplyMotor();
     }
 }
@@ -370,6 +372,13 @@ void Constraint::SetMotorSpringDamping(float damping)
         motorSpringDamping_ = damping;
         ApplyMotor();
     }
+}
+
+void Constraint::ResetMotorImpulses()
+{
+    // A motor that pushes into a limit collects large opposite impulses. Warm starting then holds the body at the limit.
+    if (constraint_)
+        constraint_->ResetWarmStart();
 }
 
 void Constraint::ApplyMotor()

@@ -383,3 +383,26 @@ TEST_CASE("Motor values are saved with the scene", "[constraint]")
     Tests::StepPhysics(scene->GetComponent<PhysicsWorld>(), 300);
     CHECK(scene->GetChild("Own")->GetWorldRotation().RollAngle() == Catch::Approx(40.0f).margin(1.0f));
 }
+
+TEST_CASE("A motor leaves a hard limit when the velocity reverses", "[constraint]")
+{
+    const ConstraintType type = GENERATE(CONSTRAINT_HINGE, CONSTRAINT_SLIDER);
+    const bool hinge = type == CONSTRAINT_HINGE;
+    Joint joint(type, Vector3(2.0f, 0.0f, 0.0f), Vector3(1.0f, 0.0f, 0.0f));
+    const float limit = hinge ? 45.0f : 1.0f;
+    const float speed = hinge ? 45.0f : 1.0f;
+    joint.constraint_->SetLowLimit(Vector2(-limit, 0.0f));
+    joint.constraint_->SetHighLimit(Vector2(limit, 0.0f));
+    joint.constraint_->SetMotorTargetVelocity(speed);
+    joint.constraint_->SetMotorMode(CONSTRAINT_MOTOR_VELOCITY);
+    const auto value = [&] { return hinge ? joint.Rotation().RollAngle() : joint.Position().x_ - 2.0f; };
+
+    Tests::StepPhysics(joint.world_, 600);
+    // Unlimited hinge torque bends the solver: the hinge stays about 9 degrees past the limit
+    CHECK(value() == Catch::Approx(limit).margin(hinge ? 10.0f : 0.05f));
+
+    // One second back from the limit
+    joint.constraint_->SetMotorTargetVelocity(-speed);
+    Tests::StepPhysics(joint.world_, 60);
+    CHECK(value() < limit - 0.6f * speed);
+}
