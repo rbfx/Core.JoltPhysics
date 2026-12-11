@@ -86,4 +86,5 @@ endif ()
 
 if (RBFXJOLT_SAMPLES)
     add_subdirectory (Source/Samples/JoltDemo)
+    add_subdirectory (Source/Samples/JoltSamples)
 endif ()
