@@ -430,6 +430,7 @@ JPH::Ref<JPH::Shape> CreateCollisionGeometryDataShape(ShapeType shapeType, Colli
             if (!convex->vertexCount_)
                 return nullptr;
 
+            // The hull build has no lock: call this from the main thread only.
             // shortcut: one cached margin per geometry, a different margin rebuilds the hull
             if (!convex->hull_ || convex->hullMargin_ != margin)
             {

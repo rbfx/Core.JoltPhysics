@@ -209,6 +209,7 @@ TEST_CASE_METHOD(ShapeTest, "A bad LOD level gives a valid shape and no crash", 
             shape->SetModel(model);
             shape->SetShapeType(type);
             shape->SetAttribute("LOD Level", Variant(lod));
+            shape->ApplyAttributes();
             CHECK(shape->GetCollisionShape());
         }
     }
