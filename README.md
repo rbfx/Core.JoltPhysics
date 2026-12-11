@@ -39,6 +39,13 @@ cmake-build/dev/bin/RelWithDebInfo/JoltDemo
 `JoltDemo` is a port of the sample `11_Physics`. The option `RBFXJOLT_SAMPLES` controls it.
 For an automatic run, set `JOLTDEMO_FRAMES` (frame limit) and `JOLTDEMO_SCREENSHOT` (PNG path).
 
+## CI
+
+`.github/workflows/build.yml` builds and tests the plugin on Linux (gcc) and Windows (MSVC). The steps are in `ci_build.sh`.
+CI builds its own engine SDK from the engine source with the patch and without physics. CI caches this SDK.
+The repository variables `RBFX_REPOSITORY` (default `rbfx/rbfx`) and `RBFX_REF` (default `master`) select the engine.
+CI does not build the engine unit tests, because they need builtin physics. CI does not run the samples.
+
 ## Samples
 
 `JoltSamples` contains the samples in `Source/Samples/JoltSamples`.

@@ -1,0 +1,116 @@
+name: Build
+on:
+  # Build on commits pushed, except when explicitly skipped.
+  push:
+    branches-ignore:
+      - 'no-ci-**'
+      - 'skip-ci-**'
+  # Build on pull requests, except drafts.
+  pull_request:
+  # Build manually
+  workflow_dispatch:
+
+env:
+  # Common settings.
+  CMAKE_VERSION: 3.31.x
+  RBFX_REPOSITORY: ${{ vars.RBFX_REPOSITORY || 'rbfx/rbfx' }}
+  RBFX_REF: ${{ vars.RBFX_REF || 'master' }}
+  # Common paths.
+  ci_source_dir: ${{ github.workspace }}/source-code
+  ci_build_script: ./source-code/ci_build.sh
+  ci_engine_dir: ${{ github.workspace }}/engine
+  ci_build_dir: ${{ github.workspace }}/engine-build
+  ci_sdk_dir: ${{ github.workspace }}/SDK
+
+jobs:
+  CheckSkipCI:
+    runs-on: ubuntu-latest
+    if: |
+      !contains(github.event.head_commit.message, '[skip ci]') &&
+      !contains(github.event.pull_request.title, '[skip ci]') &&
+      !contains(github.event.head_commit.message, '[skip-ci]') &&
+      !contains(github.event.pull_request.title, '[skip-ci]')
+    steps:
+      - run: exit 0
+
+  Build:
+    name: ${{ matrix.name }}
+    if: github.event.pull_request.draft == false
+    runs-on: ${{ matrix.runs_on }}
+    needs: [CheckSkipCI]
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux
+            runs_on: ubuntu-24.04
+            ci_platform: linux
+          - name: Windows
+            runs_on: windows-2022
+            ci_platform: windows
+
+    env:
+      ci_platform: ${{ matrix.ci_platform }}
+
+    steps:
+      - name: Checkout Plugin
+        uses: actions/checkout@v4
+        with:
+          path: ${{ env.ci_source_dir }}
+          fetch-depth: 1
+          submodules: true
+
+      - name: Checkout engine
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.RBFX_REPOSITORY }}
+          ref: ${{ env.RBFX_REF }}
+          path: engine
+          fetch-depth: 1
+
+      - name: Setup cmake
+        uses: jwlawson/actions-setup-cmake@v2
+        with:
+          cmake-version: '${{ env.CMAKE_VERSION }}'
+
+      - name: Dependencies
+        shell: bash
+        run: ${{ env.ci_build_script }} dependencies
+
+      - name: SDK cache key
+        id: sdk_key
+        shell: bash
+        run: ${{ env.ci_build_script }} cache-key
+
+      - name: Restore SDK
+        id: sdk_cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.ci_sdk_dir }}
+          key: ${{ steps.sdk_key.outputs.key }}
+
+      - name: Build SDK
+        if: steps.sdk_cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: ${{ env.ci_build_script }} sdk
+
+      # Save before the plugin build, so a plugin error does not lose the SDK.
+      - name: Save SDK
+        if: steps.sdk_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ env.ci_sdk_dir }}
+          key: ${{ steps.sdk_key.outputs.key }}
+
+      - name: Generate
+        shell: bash
+        run: ${{ env.ci_build_script }} generate
+
+      - name: Build
+        shell: bash
+        run: ${{ env.ci_build_script }} build
+
+      - name: Test
+        shell: bash
+        run: ${{ env.ci_build_script }} test
