@@ -119,7 +119,7 @@ struct PhysicsWorldConfig
     /// Maximum number of body pairs in the Jolt broad phase.
     unsigned maxBodyPairs_{65536};
     /// Maximum number of contact constraints in the Jolt solver.
-    unsigned maxContactConstraints_{10240};
+    unsigned maxContactConstraints_{65536};
 };
 
 static const int DEFAULT_FPS = 60;
@@ -380,6 +380,8 @@ private:
     ea::optional<NetworkFrameSync> synchronizedStep_;
     /// Time accumulator for non-interpolated mode.
     float timeAcc_{};
+    /// Jolt update error flags of the last step, to log only a change.
+    unsigned lastUpdateError_{};
     /// Maximum angular velocity for network replication.
     float maxNetworkAngularVelocity_{DEFAULT_MAX_NETWORK_ANGULAR_VELOCITY};
     /// Automatic simulation update enabled flag.
