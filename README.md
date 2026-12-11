@@ -9,6 +9,7 @@ Build the rbfx engine with these settings:
 
 - `URHO3D_PHYSICS=OFF`. The plugin replaces the builtin physics.
 - `Patches/rbfx-physics-hooks.patch`. It adds the physics events that the plugin handles.
+  It also adds `PredictedKinematicControllerBase`, the base class of `PredictedKinematicController`.
 
 Apply the patch in the engine source directory:
 

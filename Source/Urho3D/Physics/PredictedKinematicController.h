@@ -6,35 +6,19 @@
 
 #include "Urho3D/Physics/_Plugin.h"
 
-#include "Urho3D/Replica/BaseFeedbackBehavior.h"
-
-#include <EASTL/optional.h>
-
 #ifdef URHO3D_NETWORK
+
+#include "Urho3D/Replica/PredictedKinematicControllerBase.h"
 
 namespace Urho3D
 {
 
 class KinematicCharacterController;
-class PhysicsWorld;
-class ReplicatedTransform;
 
-/// Input frame of predicted kinematic controller.
-struct PredictedKinematicControllerFrame
+/// Replicated kinematic controller of the player that uses KinematicCharacterController.
+class PLUGIN_CORE_JOLTPHYSICS_API PredictedKinematicController : public PredictedKinematicControllerBase
 {
-    Vector3 walkVelocity_;
-    Quaternion rotation_;
-    bool needJump_{};
-
-    /// Client only: body position in the beginning of the frame.
-    DoubleVector3 startPosition_;
-};
-
-/// Kinematic controller of the player replicated over network.
-/// Input will be silently ignored if the client is not allowed to send it.
-class PLUGIN_CORE_JOLTPHYSICS_API PredictedKinematicController : public BaseFeedbackBehavior<PredictedKinematicControllerFrame>
-{
-    URHO3D_OBJECT(PredictedKinematicController, BaseFeedbackBehavior<PredictedKinematicControllerFrame>);
+    URHO3D_OBJECT(PredictedKinematicController, PredictedKinematicControllerBase);
 
 public:
     explicit PredictedKinematicController(Context* context);
@@ -42,69 +26,22 @@ public:
 
     static void RegisterObject(Context* context);
 
-    /// Set desired walk velocity on the owner client.
-    void SetWalkVelocity(const Vector3& velocity);
-    /// Set whether to jump on the next update. Automatically reset on jump.
-    void SetJump();
-
-    /// Return whether the behavior is properly connected to components.
-    bool IsConnectedToComponents() const { return physicsWorld_ && replicatedTransform_ && kinematicController_; }
-    bool IsConnectedToStandaloneComponents() const { return physicsWorld_ && kinematicController_; }
-
-    /// Return effective current velocity of the controller.
-    /// Available for all three modes: server, replicating client and owner client.
-    /// Velocity is synchronized between server and replicating client,
-    /// but is not synchronized for owner client.
-    const Vector3& GetVelocity() const { return effectiveVelocity_; }
-
-    /// Implementation of NetworkObject
-    /// @{
-    void InitializeStandalone() override;
-    void InitializeOnServer() override;
-    void InitializeFromSnapshot(NetworkFrame frame, Deserializer& src, bool isOwned) override;
-
-    void InterpolateState(float replicaTimeStep, float inputTimeStep, const NetworkTime& replicaTime,
-        const NetworkTime& inputTime) override;
-    /// @}
-
 protected:
-    /// Implement Component.
-    void OnSceneSet(Scene* previousScene, Scene* scene) override;
-
-    /// Implement BaseFeedbackBehavior.
+    /// Implement PredictedKinematicControllerBase.
     /// @{
-    void OnServerFrameBegin(NetworkFrame serverFrame) override;
-    void ApplyPayload(const PredictedKinematicControllerFrame& payload) override;
-    void WritePayload(const PredictedKinematicControllerFrame& payload, Serializer& dest) const override;
-    void ReadPayload(PredictedKinematicControllerFrame& payload, Deserializer& src) const override;
+    Component* FindPhysicsWorld(Scene* scene) const override;
+    float GetPhysicsTimeStep() const override;
+    Component* FindCharacterController(Node* node) const override;
+    void SetWalkIncrement(const Vector3& walkIncrement) override;
+    bool IsOnGround() const override;
+    void Jump() override;
+    Vector3 GetRawPosition() const override;
+    void AdjustRawPosition(const Vector3& offset, float smoothingConstant) override;
+    void DisableGravity() override;
     /// @}
 
 private:
-    void InitializeCommon();
-
-    void OnPhysicsSynchronizedOnClient(NetworkFrame frame);
-    void CheckAndCorrectController(NetworkFrame frame);
-    bool AdjustConfirmedFrame(NetworkFrame confirmedFrame, const PredictedKinematicControllerFrame& nextInput);
-    void ApplyActionsOnClient();
-    void UpdateEffectiveVelocity(float timeStep);
-
-    WeakPtr<ReplicatedTransform> replicatedTransform_;
-    WeakPtr<KinematicCharacterController> kinematicController_;
-    WeakPtr<PhysicsWorld> physicsWorld_;
-
-    DoubleVector3 previousPosition_;
-    Vector3 effectiveVelocity_;
-
-    float networkStepTime_{};
-    float physicsStepTime_{};
-
-    struct ClientData
-    {
-        PredictedKinematicControllerFrame currentFrameData_;
-
-        ea::optional<NetworkFrame> latestConfirmedFrame_;
-        ea::optional<NetworkFrame> latestAffectedFrame_;
-    } client_;
+    KinematicCharacterController* GetController() const;
 };
 
 } // namespace Urho3D

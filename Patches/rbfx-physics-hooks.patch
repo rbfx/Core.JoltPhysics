@@ -119,6 +119,399 @@ index 9681530fe0..503ca364f9 100644
  #endif
      }
  };
+diff --git a/Source/Urho3D/Replica/PredictedKinematicControllerBase.cpp b/Source/Urho3D/Replica/PredictedKinematicControllerBase.cpp
+new file mode 100644
+index 0000000000..442cf0dd79
+--- /dev/null
++++ b/Source/Urho3D/Replica/PredictedKinematicControllerBase.cpp
+@@ -0,0 +1,257 @@
++// Copyright (c) 2017-2026 the rbfx project.
++// This work is licensed under the terms of the MIT license.
++// For a copy, see <https://opensource.org/licenses/MIT> or the accompanying LICENSE file.
++
++#include "Urho3D/Precompiled.h"
++
++#include "Urho3D/Replica/PredictedKinematicControllerBase.h"
++
++#ifdef URHO3D_NETWORK
++    #include "Urho3D/Core/Context.h"
++    #include "Urho3D/Core/CoreEvents.h"
++    #include "Urho3D/Network/NetworkEvents.h"
++    #include "Urho3D/Replica/NetworkSettingsConsts.h"
++    #include "Urho3D/Replica/ReplicatedTransform.h"
++    #include "Urho3D/Scene/Node.h"
++    #include "Urho3D/Scene/Scene.h"
++
++namespace Urho3D
++{
++
++namespace
++{
++
++// The physics implementations declare this event. The base cannot include their headers.
++const StringHash physicsPreStepEvent{"PhysicsPreStep"};
++const StringHash networkFrameParam{"NetworkFrame"};
++
++} // namespace
++
++PredictedKinematicControllerBase::PredictedKinematicControllerBase(Context* context)
++    : BaseFeedbackBehavior<PredictedKinematicControllerFrame>(context, CallbackMask)
++{
++}
++
++PredictedKinematicControllerBase::~PredictedKinematicControllerBase()
++{
++}
++
++void PredictedKinematicControllerBase::SetWalkVelocity(const Vector3& velocity)
++{
++    client_.currentFrameData_.walkVelocity_ = velocity;
++}
++
++void PredictedKinematicControllerBase::SetJump()
++{
++    client_.currentFrameData_.needJump_ = true;
++}
++
++void PredictedKinematicControllerBase::InitializeStandalone()
++{
++    InitializeCommon();
++    if (!IsConnectedToStandaloneComponents())
++        return;
++
++    BaseClassName::InitializeStandalone();
++
++    SubscribeToEvent(physicsWorld_, physicsPreStepEvent, [this]
++    {
++        UpdateEffectiveVelocity(physicsStepTime_);
++        ApplyActionsOnClient();
++    });
++}
++
++void PredictedKinematicControllerBase::InitializeOnServer()
++{
++    InitializeCommon();
++    if (!IsConnectedToComponents())
++        return;
++
++    BaseClassName::InitializeOnServer();
++}
++
++void PredictedKinematicControllerBase::InitializeFromSnapshot(NetworkFrame frame, Deserializer& src, bool isOwned)
++{
++    InitializeCommon();
++    if (!IsConnectedToComponents())
++        return;
++
++    BaseClassName::InitializeFromSnapshot(frame, src, isOwned);
++
++    if (isOwned)
++    {
++        replicatedTransform_->SetPositionTrackOnly(true);
++
++        SubscribeToEvent(physicsWorld_, physicsPreStepEvent, [this](VariantMap& eventData)
++        {
++            const Variant& networkFrame = eventData[networkFrameParam];
++            if (!networkFrame.IsEmpty())
++                OnPhysicsSynchronizedOnClient(static_cast<NetworkFrame>(networkFrame.GetInt64()));
++        });
++    }
++    else
++        DisableGravity();
++}
++
++void PredictedKinematicControllerBase::InterpolateState(
++    float replicaTimeStep, float inputTimeStep, const NetworkTime& replicaTime, const NetworkTime& inputTime)
++{
++    if (!IsConnectedToComponents())
++        return;
++
++    BaseClassName::InterpolateState(replicaTimeStep, inputTimeStep, replicaTime, inputTime);
++
++    NetworkObject* networkObject = GetNetworkObject();
++    if (!networkObject->IsOwnedByThisClient())
++    {
++        // Get velocity without interpolation within frame
++        ReplicationManager* replicationManager = networkObject->GetReplicationManager();
++        const float derivativeTimeStep = 1.0f / replicationManager->GetUpdateFrequency();
++        const auto positionAndVelocity = replicatedTransform_->SampleTemporalPosition(NetworkTime{replicaTime.Frame()});
++        effectiveVelocity_ = positionAndVelocity.derivative_.Cast<Vector3>() * derivativeTimeStep;
++    }
++}
++
++void PredictedKinematicControllerBase::InitializeCommon()
++{
++    UnsubscribeFromEvent(physicsPreStepEvent);
++
++    replicatedTransform_ = node_->GetDerivedComponent<ReplicatedTransform>();
++    kinematicController_ = FindCharacterController(node_);
++
++    Scene* scene = node_->GetScene();
++    previousPosition_ = scene->ToAbsoluteWorldPosition(node_->GetWorldPosition());
++
++    physicsWorld_ = FindPhysicsWorld(scene);
++    physicsStepTime_ = physicsWorld_ ? GetPhysicsTimeStep() : 0.0f;
++
++    NetworkObject* networkObject = GetNetworkObject();
++    const auto replicationManager = networkObject->GetReplicationManager();
++    networkStepTime_ = 1.0f / replicationManager->GetUpdateFrequency();
++}
++
++void PredictedKinematicControllerBase::OnSceneSet(Scene* previousScene, Scene* scene)
++{
++    BaseClassName::OnSceneSet(previousScene, scene);
++
++    // The physics world of the old scene can continue to send events. Stop them.
++    if (!scene)
++        UnsubscribeFromEvent(physicsPreStepEvent);
++}
++
++void PredictedKinematicControllerBase::OnServerFrameBegin(NetworkFrame serverFrame)
++{
++    if (!GetScene() || !IsConnectedToComponents())
++        return;
++
++    UpdateEffectiveVelocity(networkStepTime_);
++
++    BaseClassName::OnServerFrameBegin(serverFrame);
++}
++
++void PredictedKinematicControllerBase::OnPhysicsSynchronizedOnClient(NetworkFrame frame)
++{
++    if (!GetScene() || !IsConnectedToComponents())
++        return;
++
++    CheckAndCorrectController(frame);
++
++    client_.currentFrameData_.startPosition_ =
++        GetScene()->ToAbsoluteWorldPosition(GetRawPosition());
++    client_.currentFrameData_.rotation_ = node_->GetWorldRotation();
++    CreateFrameOnClient(frame, client_.currentFrameData_);
++
++    ApplyActionsOnClient();
++    UpdateEffectiveVelocity(networkStepTime_);
++}
++
++void PredictedKinematicControllerBase::ApplyActionsOnClient()
++{
++    SetWalkIncrement(client_.currentFrameData_.walkVelocity_ * physicsStepTime_);
++    if (client_.currentFrameData_.needJump_ && IsOnGround())
++        Jump();
++    client_.currentFrameData_.needJump_ = false;
++}
++
++void PredictedKinematicControllerBase::UpdateEffectiveVelocity(float timeStep)
++{
++    Scene* scene = GetScene();
++    if (!scene)
++        return;
++
++    const DoubleVector3 currentPosition = scene->ToAbsoluteWorldPosition(node_->GetWorldPosition());
++    effectiveVelocity_ = (currentPosition - previousPosition_).Cast<Vector3>() / timeStep;
++    previousPosition_ = currentPosition;
++}
++
++void PredictedKinematicControllerBase::CheckAndCorrectController(NetworkFrame frame)
++{
++    // Skip if not ready
++    const auto latestConfirmedFrame = replicatedTransform_->GetLatestFrame();
++    if (!HasFramesOnClient() || !latestConfirmedFrame)
++        return;
++
++    // Apply only latest confirmed state only once.
++    if (client_.latestConfirmedFrame_ && *client_.latestConfirmedFrame_ == *latestConfirmedFrame)
++        return;
++
++    // Avoid re-adjusting affected frames to stabilize behavior.
++    if (client_.latestAffectedFrame_ && (*latestConfirmedFrame <= *client_.latestAffectedFrame_))
++        return;
++
++    // Skip if cannot find matching input frame for whatever reason
++    const auto* nextInputFrame = FindFrameOnClient(*latestConfirmedFrame + 1);
++    if (!nextInputFrame)
++        return;
++
++    if (AdjustConfirmedFrame(*latestConfirmedFrame, *nextInputFrame))
++        client_.latestAffectedFrame_ = frame;
++    client_.latestConfirmedFrame_ = *latestConfirmedFrame;
++}
++
++bool PredictedKinematicControllerBase::AdjustConfirmedFrame(
++    NetworkFrame confirmedFrame, const PredictedKinematicControllerFrame& nextInput)
++{
++    const float movementThreshold = replicatedTransform_->GetMovementThreshold();
++    const float smoothingConstant = replicatedTransform_->GetSmoothingConstant();
++
++    const auto confirmedPosition = replicatedTransform_->GetTemporalPosition(confirmedFrame);
++    URHO3D_ASSERT(confirmedPosition);
++
++    const Vector3 offset = (confirmedPosition->value_ - nextInput.startPosition_).Cast<Vector3>();
++    if (!offset.Equals(Vector3::ZERO, movementThreshold))
++    {
++        AdjustRawPosition(offset, smoothingConstant);
++        return true;
++    }
++    return false;
++}
++
++void PredictedKinematicControllerBase::ApplyPayload(const PredictedKinematicControllerFrame& payload)
++{
++    if (!IsConnectedToComponents())
++        return;
++
++    node_->SetWorldRotation(payload.rotation_);
++    SetWalkIncrement(payload.walkVelocity_ * physicsStepTime_);
++    if (payload.needJump_ && IsOnGround())
++        Jump();
++}
++
++void PredictedKinematicControllerBase::WritePayload(
++    const PredictedKinematicControllerFrame& payload, Serializer& dest) const
++{
++    dest.WriteVector3(payload.walkVelocity_);
++    dest.WriteBool(payload.needJump_);
++    dest.WriteQuaternion(payload.rotation_);
++}
++
++void PredictedKinematicControllerBase::ReadPayload(PredictedKinematicControllerFrame& payload, Deserializer& src) const
++{
++    payload.walkVelocity_ = src.ReadVector3();
++    payload.needJump_ = src.ReadBool();
++    payload.rotation_ = src.ReadQuaternion();
++}
++
++} // namespace Urho3D
++#endif
+diff --git a/Source/Urho3D/Replica/PredictedKinematicControllerBase.h b/Source/Urho3D/Replica/PredictedKinematicControllerBase.h
+new file mode 100644
+index 0000000000..72bc52db4f
+--- /dev/null
++++ b/Source/Urho3D/Replica/PredictedKinematicControllerBase.h
+@@ -0,0 +1,124 @@
++// Copyright (c) 2017-2026 the rbfx project.
++// This work is licensed under the terms of the MIT license.
++// For a copy, see <https://opensource.org/licenses/MIT> or the accompanying LICENSE file.
++
++#pragma once
++
++#ifdef URHO3D_NETWORK
++
++#include "Urho3D/Replica/BaseFeedbackBehavior.h"
++
++#include <EASTL/optional.h>
++
++namespace Urho3D
++{
++
++class ReplicatedTransform;
++
++/// Input frame of predicted kinematic controller.
++struct PredictedKinematicControllerFrame
++{
++    Vector3 walkVelocity_;
++    Quaternion rotation_;
++    bool needJump_{};
++
++    /// Client only: body position in the beginning of the frame.
++    DoubleVector3 startPosition_;
++};
++
++/// Common logic of the kinematic controller of the player replicated over network.
++/// Input will be silently ignored if the client is not allowed to send it.
++/// A physics implementation overrides the functions that access the physics.
++class URHO3D_API PredictedKinematicControllerBase : public BaseFeedbackBehavior<PredictedKinematicControllerFrame>
++{
++    URHO3D_OBJECT(PredictedKinematicControllerBase, BaseFeedbackBehavior<PredictedKinematicControllerFrame>);
++
++public:
++    explicit PredictedKinematicControllerBase(Context* context);
++    ~PredictedKinematicControllerBase() override;
++
++    /// Set desired walk velocity on the owner client.
++    void SetWalkVelocity(const Vector3& velocity);
++    /// Set whether to jump on the next update. Automatically reset on jump.
++    void SetJump();
++
++    /// Return whether the behavior is properly connected to components.
++    bool IsConnectedToComponents() const { return physicsWorld_ && replicatedTransform_ && kinematicController_; }
++    bool IsConnectedToStandaloneComponents() const { return physicsWorld_ && kinematicController_; }
++
++    /// Return effective current velocity of the controller.
++    /// Available for all three modes: server, replicating client and owner client.
++    /// Velocity is synchronized between server and replicating client,
++    /// but is not synchronized for owner client.
++    const Vector3& GetVelocity() const { return effectiveVelocity_; }
++
++    /// Implementation of NetworkObject
++    /// @{
++    void InitializeStandalone() override;
++    void InitializeOnServer() override;
++    void InitializeFromSnapshot(NetworkFrame frame, Deserializer& src, bool isOwned) override;
++
++    void InterpolateState(float replicaTimeStep, float inputTimeStep, const NetworkTime& replicaTime,
++        const NetworkTime& inputTime) override;
++    /// @}
++
++protected:
++    /// Implement Component.
++    void OnSceneSet(Scene* previousScene, Scene* scene) override;
++
++    /// Implement BaseFeedbackBehavior.
++    /// @{
++    void OnServerFrameBegin(NetworkFrame serverFrame) override;
++    void ApplyPayload(const PredictedKinematicControllerFrame& payload) override;
++    void WritePayload(const PredictedKinematicControllerFrame& payload, Serializer& dest) const override;
++    void ReadPayload(PredictedKinematicControllerFrame& payload, Deserializer& src) const override;
++    /// @}
++
++    /// Physics access. The functions of the controller are called only if the components are found.
++    /// @{
++    /// Return the physics world component. It sends E_PHYSICSPRESTEP.
++    virtual Component* FindPhysicsWorld(Scene* scene) const = 0;
++    virtual float GetPhysicsTimeStep() const = 0;
++    virtual Component* FindCharacterController(Node* node) const = 0;
++    virtual void SetWalkIncrement(const Vector3& walkIncrement) = 0;
++    virtual bool IsOnGround() const = 0;
++    virtual void Jump() = 0;
++    virtual Vector3 GetRawPosition() const = 0;
++    virtual void AdjustRawPosition(const Vector3& offset, float smoothingConstant) = 0;
++    virtual void DisableGravity() = 0;
++    /// @}
++
++    Component* GetPhysicsWorldComponent() const { return physicsWorld_; }
++    Component* GetControllerComponent() const { return kinematicController_; }
++
++private:
++    void InitializeCommon();
++
++    void OnPhysicsSynchronizedOnClient(NetworkFrame frame);
++    void CheckAndCorrectController(NetworkFrame frame);
++    bool AdjustConfirmedFrame(NetworkFrame confirmedFrame, const PredictedKinematicControllerFrame& nextInput);
++    void ApplyActionsOnClient();
++    void UpdateEffectiveVelocity(float timeStep);
++
++    WeakPtr<ReplicatedTransform> replicatedTransform_;
++    WeakPtr<Component> kinematicController_;
++    WeakPtr<Component> physicsWorld_;
++
++    DoubleVector3 previousPosition_;
++    Vector3 effectiveVelocity_;
++
++    float networkStepTime_{};
++    float physicsStepTime_{};
++
++    struct ClientData
++    {
++        PredictedKinematicControllerFrame currentFrameData_;
++
++        ea::optional<NetworkFrame> latestConfirmedFrame_;
++        ea::optional<NetworkFrame> latestAffectedFrame_;
++    } client_;
++};
++
++} // namespace Urho3D
++
++#endif
 diff --git a/Source/Urho3D/Replica/TickSynchronizer.cpp b/Source/Urho3D/Replica/TickSynchronizer.cpp
 index 9f38f9d6df..dd1db4080e 100644
 --- a/Source/Urho3D/Replica/TickSynchronizer.cpp
