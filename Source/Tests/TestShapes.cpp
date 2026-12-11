@@ -197,3 +197,38 @@ TEST_CASE_METHOD(ShapeTest, "A static plane has no practical edge", "[shapes]")
         CHECK(DropSphere(scene_, Vector3(x, 3.0f, x)).y_ == Catch::Approx(0.5f).margin(0.05f));
     }
 }
+
+TEST_CASE_METHOD(ShapeTest, "A bad LOD level gives a valid shape and no crash", "[shapes]")
+{
+    const auto model = CreateBoxModel(context_, Vector3::ONE);
+    for (const ShapeType type : {SHAPE_CONVEXHULL, SHAPE_TRIANGLEMESH})
+    {
+        for (const int lod : {-1, 1000000})
+        {
+            CollisionShape* shape = CreateShapeBody(scene_, Vector3::ZERO, 0.0f);
+            shape->SetModel(model);
+            shape->SetShapeType(type);
+            shape->SetAttribute("LOD Level", Variant(lod));
+            shape->ApplyAttributes();
+            CHECK(shape->GetCollisionShape());
+        }
+    }
+    Tests::StepPhysics(world_, 2);
+}
+
+TEST_CASE_METHOD(ShapeTest, "Convex hull instances share the cached hull", "[shapes]")
+{
+    const auto model = CreateBoxModel(context_, Vector3::ONE);
+    CollisionShape* first = CreateShapeBody(scene_, Vector3::ZERO, 0.0f);
+    CollisionShape* second = CreateShapeBody(scene_, Vector3::ZERO, 0.0f);
+    second->GetNode()->SetScale(2.0f);
+    first->SetConvexHull(model);
+    second->SetConvexHull(model);
+    REQUIRE(first->GetCollisionShape());
+    REQUIRE(second->GetCollisionShape());
+    CHECK(first->GetCollisionShape() != second->GetCollisionShape());
+    REQUIRE(first->GetGeometryData() == second->GetGeometryData());
+    CHECK(static_cast<ConvexData*>(first->GetGeometryData())->hull_);
+    // The scaled instance rests the sphere higher than the unscaled one
+    CHECK(DropSphere(scene_, Vector3(0.0f, 5.0f, 0.0f)).y_ == Catch::Approx(1.5f).margin(0.1f));
+}
