@@ -121,10 +121,10 @@ index 9681530fe0..503ca364f9 100644
  };
 diff --git a/Source/Urho3D/Replica/PredictedKinematicControllerBase.cpp b/Source/Urho3D/Replica/PredictedKinematicControllerBase.cpp
 new file mode 100644
-index 0000000000..442cf0dd79
+index 0000000000..98413d1437
 --- /dev/null
 +++ b/Source/Urho3D/Replica/PredictedKinematicControllerBase.cpp
-@@ -0,0 +1,257 @@
+@@ -0,0 +1,249 @@
 +// Copyright (c) 2017-2026 the rbfx project.
 +// This work is licensed under the terms of the MIT license.
 +// For a copy, see <https://opensource.org/licenses/MIT> or the accompanying LICENSE file.
@@ -133,10 +133,11 @@ index 0000000000..442cf0dd79
 +
 +#include "Urho3D/Replica/PredictedKinematicControllerBase.h"
 +
-+#ifdef URHO3D_NETWORK
++#if defined(URHO3D_NETWORK) && !defined(URHO3D_PHYSICS)
 +    #include "Urho3D/Core/Context.h"
 +    #include "Urho3D/Core/CoreEvents.h"
 +    #include "Urho3D/Network/NetworkEvents.h"
++    #include "Urho3D/Physics/PhysicsEvents.h"
 +    #include "Urho3D/Replica/NetworkSettingsConsts.h"
 +    #include "Urho3D/Replica/ReplicatedTransform.h"
 +    #include "Urho3D/Scene/Node.h"
@@ -144,15 +145,6 @@ index 0000000000..442cf0dd79
 +
 +namespace Urho3D
 +{
-+
-+namespace
-+{
-+
-+// The physics implementations declare this event. The base cannot include their headers.
-+const StringHash physicsPreStepEvent{"PhysicsPreStep"};
-+const StringHash networkFrameParam{"NetworkFrame"};
-+
-+} // namespace
 +
 +PredictedKinematicControllerBase::PredictedKinematicControllerBase(Context* context)
 +    : BaseFeedbackBehavior<PredictedKinematicControllerFrame>(context, CallbackMask)
@@ -181,7 +173,7 @@ index 0000000000..442cf0dd79
 +
 +    BaseClassName::InitializeStandalone();
 +
-+    SubscribeToEvent(physicsWorld_, physicsPreStepEvent, [this]
++    SubscribeToEvent(physicsWorld_, E_PHYSICSPRESTEP, [this]
 +    {
 +        UpdateEffectiveVelocity(physicsStepTime_);
 +        ApplyActionsOnClient();
@@ -209,9 +201,9 @@ index 0000000000..442cf0dd79
 +    {
 +        replicatedTransform_->SetPositionTrackOnly(true);
 +
-+        SubscribeToEvent(physicsWorld_, physicsPreStepEvent, [this](VariantMap& eventData)
++        SubscribeToEvent(physicsWorld_, E_PHYSICSPRESTEP, [this](VariantMap& eventData)
 +        {
-+            const Variant& networkFrame = eventData[networkFrameParam];
++            const Variant& networkFrame = eventData[PhysicsPreStep::P_NETWORKFRAME];
 +            if (!networkFrame.IsEmpty())
 +                OnPhysicsSynchronizedOnClient(static_cast<NetworkFrame>(networkFrame.GetInt64()));
 +        });
@@ -241,7 +233,7 @@ index 0000000000..442cf0dd79
 +
 +void PredictedKinematicControllerBase::InitializeCommon()
 +{
-+    UnsubscribeFromEvent(physicsPreStepEvent);
++    UnsubscribeFromEvent(E_PHYSICSPRESTEP);
 +
 +    replicatedTransform_ = node_->GetDerivedComponent<ReplicatedTransform>();
 +    kinematicController_ = FindCharacterController(node_);
@@ -263,7 +255,7 @@ index 0000000000..442cf0dd79
 +
 +    // The physics world of the old scene can continue to send events. Stop them.
 +    if (!scene)
-+        UnsubscribeFromEvent(physicsPreStepEvent);
++        UnsubscribeFromEvent(E_PHYSICSPRESTEP);
 +}
 +
 +void PredictedKinematicControllerBase::OnServerFrameBegin(NetworkFrame serverFrame)
@@ -384,17 +376,18 @@ index 0000000000..442cf0dd79
 +#endif
 diff --git a/Source/Urho3D/Replica/PredictedKinematicControllerBase.h b/Source/Urho3D/Replica/PredictedKinematicControllerBase.h
 new file mode 100644
-index 0000000000..72bc52db4f
+index 0000000000..1f73a43069
 --- /dev/null
 +++ b/Source/Urho3D/Replica/PredictedKinematicControllerBase.h
-@@ -0,0 +1,124 @@
+@@ -0,0 +1,125 @@
 +// Copyright (c) 2017-2026 the rbfx project.
 +// This work is licensed under the terms of the MIT license.
 +// For a copy, see <https://opensource.org/licenses/MIT> or the accompanying LICENSE file.
 +
 +#pragma once
 +
-+#ifdef URHO3D_NETWORK
++// The builtin physics has its own controller. This base is only for a physics plugin.
++#if defined(URHO3D_NETWORK) && !defined(URHO3D_PHYSICS)
 +
 +#include "Urho3D/Replica/BaseFeedbackBehavior.h"
 +
