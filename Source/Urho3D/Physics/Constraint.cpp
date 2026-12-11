@@ -33,6 +33,14 @@ static const char* typeNames[] =
     nullptr
 };
 
+static const char* motorModeNames[] =
+{
+    "Off",
+    "Velocity",
+    "Position",
+    nullptr
+};
+
 Constraint::Constraint(Context* context) :
     Component(context),
     constraintType_(CONSTRAINT_POINT),
@@ -76,6 +84,13 @@ void Constraint::RegisterObject(Context* context)
     URHO3D_ACCESSOR_ATTRIBUTE("ERP Parameter", GetERP, SetERP, float, 0.0f, AM_DEFAULT);
     URHO3D_ACCESSOR_ATTRIBUTE("CFM Parameter", GetCFM, SetCFM, float, 0.0f, AM_DEFAULT);
     URHO3D_ATTRIBUTE_EX("Disable Collision", bool, disableCollision_, MarkConstraintDirty, false, AM_DEFAULT);
+    URHO3D_ENUM_ACCESSOR_ATTRIBUTE("Motor Mode", GetMotorMode, SetMotorMode, ConstraintMotorMode, motorModeNames,
+        CONSTRAINT_MOTOR_OFF, AM_DEFAULT);
+    URHO3D_ACCESSOR_ATTRIBUTE("Motor Target Velocity", GetMotorTargetVelocity, SetMotorTargetVelocity, float, 0.0f, AM_DEFAULT);
+    URHO3D_ACCESSOR_ATTRIBUTE("Motor Target Position", GetMotorTargetPosition, SetMotorTargetPosition, float, 0.0f, AM_DEFAULT);
+    URHO3D_ACCESSOR_ATTRIBUTE("Motor Max Force", GetMotorMaxForce, SetMotorMaxForce, float, M_LARGE_VALUE, AM_DEFAULT);
+    URHO3D_ACCESSOR_ATTRIBUTE("Motor Spring Frequency", GetMotorSpringFrequency, SetMotorSpringFrequency, float, 2.0f, AM_DEFAULT);
+    URHO3D_ACCESSOR_ATTRIBUTE("Motor Spring Damping", GetMotorSpringDamping, SetMotorSpringDamping, float, 1.0f, AM_DEFAULT);
 }
 
 void Constraint::ApplyAttributes()
@@ -297,6 +312,106 @@ void Constraint::SetDisableCollision(bool disable)
     }
 }
 
+void Constraint::SetMotorMode(ConstraintMotorMode mode)
+{
+    if (mode != motorMode_)
+    {
+        motorMode_ = mode;
+        ApplyMotor();
+    }
+}
+
+void Constraint::SetMotorTargetVelocity(float velocity)
+{
+    if (velocity != motorTargetVelocity_)
+    {
+        motorTargetVelocity_ = velocity;
+        ApplyMotor();
+    }
+}
+
+void Constraint::SetMotorTargetPosition(float position)
+{
+    if (position != motorTargetPosition_)
+    {
+        motorTargetPosition_ = position;
+        ApplyMotor();
+    }
+}
+
+void Constraint::SetMotorMaxForce(float force)
+{
+    force = Max(force, 0.0f);
+
+    if (force != motorMaxForce_)
+    {
+        motorMaxForce_ = force;
+        ApplyMotor();
+    }
+}
+
+void Constraint::SetMotorSpringFrequency(float frequency)
+{
+    frequency = Max(frequency, 0.0f);
+
+    if (frequency != motorSpringFrequency_)
+    {
+        motorSpringFrequency_ = frequency;
+        ApplyMotor();
+    }
+}
+
+void Constraint::SetMotorSpringDamping(float damping)
+{
+    damping = Max(damping, 0.0f);
+
+    if (damping != motorSpringDamping_)
+    {
+        motorSpringDamping_ = damping;
+        ApplyMotor();
+    }
+}
+
+void Constraint::ApplyMotor()
+{
+    if (!constraint_)
+        return;
+
+    // Use the type of the Jolt constraint: the type attribute can change before the rebuild
+    const JPH::EMotorState state = motorMode_ == CONSTRAINT_MOTOR_VELOCITY ? JPH::EMotorState::Velocity
+        : motorMode_ == CONSTRAINT_MOTOR_POSITION ? JPH::EMotorState::Position
+        : JPH::EMotorState::Off;
+    const auto setup = [this](JPH::MotorSettings& motor)
+    {
+        motor.mSpringSettings.mFrequency = motorSpringFrequency_;
+        motor.mSpringSettings.mDamping = motorSpringDamping_;
+        motor.SetForceLimit(motorMaxForce_);
+        motor.SetTorqueLimit(motorMaxForce_);
+    };
+
+    if (constraint_->GetSubType() == JPH::EConstraintSubType::Hinge)
+    {
+        auto* hinge = static_cast<JPH::HingeConstraint*>(constraint_);
+        setup(hinge->GetMotorSettings());
+        hinge->SetMotorState(state);
+        hinge->SetTargetAngularVelocity(motorTargetVelocity_ * M_DEGTORAD);
+        // The Jolt zero angle is in the middle of the limits
+        const float center = lowLimit_.x_ <= highLimit_.x_ ? (lowLimit_.x_ + highLimit_.x_) * 0.5f : 0.0f;
+        hinge->SetTargetAngle(std::remainder((motorTargetPosition_ - center) * M_DEGTORAD, 2.0f * JPH::JPH_PI));
+    }
+    else if (constraint_->GetSubType() == JPH::EConstraintSubType::SixDOF)
+    {
+        constexpr auto axis = JPH::SixDOFConstraintSettings::EAxis::TranslationX;
+        auto* slider = static_cast<JPH::SixDOFConstraint*>(constraint_);
+        setup(slider->GetMotorSettings(axis));
+        slider->SetMotorState(axis, state);
+        slider->SetTargetVelocityCS(JPH::Vec3(motorTargetVelocity_, 0.0f, 0.0f));
+        slider->SetTargetPositionCS(JPH::Vec3(motorTargetPosition_, 0.0f, 0.0f));
+    }
+
+    ActivateBodies();
+}
+
 Vector3 Constraint::GetWorldPosition() const
 {
     if (!created_ || !ownBody_)
@@ -489,7 +604,7 @@ void Constraint::ApplyFrames()
         physicsWorld_->SetBodyPairDisabled(disabledPair_, true);
         InvalidateContacts();
     }
-    ActivateBodies();
+    ApplyMotor();
 }
 
 void Constraint::OnNodeSet(Node* previousNode, Node* currentNode)

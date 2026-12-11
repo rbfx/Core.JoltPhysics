@@ -10,6 +10,9 @@
 
 #include <Urho3D/IO/VectorBuffer.h>
 
+#include <Jolt/Jolt.h>
+#include <Jolt/Physics/Constraints/Constraint.h>
+
 #include <catch2/catch_amalgamated.hpp>
 
 using namespace Urho3D;
@@ -273,4 +276,110 @@ TEST_CASE("A body with a zero rest threshold never sleeps", "[constraint]")
     CHECK(linear->IsActive());
     CHECK(angular->IsActive());
     CHECK_FALSE(normal->IsActive());
+}
+
+TEST_CASE("A velocity motor turns a hinge", "[constraint]")
+{
+    Joint joint(CONSTRAINT_HINGE, Vector3(2.0f, 0.0f, 0.0f), Vector3(1.0f, 0.0f, 0.0f));
+    // Low > high means no limit
+    joint.constraint_->SetLowLimit(Vector2(1.0f, 0.0f));
+    joint.constraint_->SetHighLimit(Vector2(-1.0f, 0.0f));
+    joint.constraint_->SetMotorTargetVelocity(30.0f);
+    joint.constraint_->SetMotorMode(CONSTRAINT_MOTOR_VELOCITY);
+
+    Tests::StepPhysics(joint.world_, 60);
+    CHECK(joint.Rotation().RollAngle() == Catch::Approx(30.0f).margin(3.0f));
+
+    // Rebuild the constraint
+    // The reference keeps the address of the old constraint in use
+    JPH::Ref<JPH::Constraint> previous = joint.constraint_->GetConstraint();
+    joint.own_->SetMass(2.0f);
+    REQUIRE(joint.constraint_->GetConstraint() != previous);
+    Tests::StepPhysics(joint.world_, 60);
+    CHECK(joint.Rotation().RollAngle() == Catch::Approx(60.0f).margin(5.0f));
+
+    // A live change keeps the Jolt constraint
+    previous = joint.constraint_->GetConstraint();
+    joint.constraint_->SetMotorMode(CONSTRAINT_MOTOR_OFF);
+    joint.constraint_->SetMotorTargetVelocity(-30.0f);
+    CHECK(joint.constraint_->GetConstraint() == previous);
+}
+
+TEST_CASE("A position motor reaches the target angle", "[constraint]")
+{
+    Joint joint(CONSTRAINT_HINGE, Vector3(2.0f, 0.0f, 0.0f), Vector3(1.0f, 0.0f, 0.0f));
+    joint.constraint_->SetLowLimit(Vector2(10.0f, 0.0f));
+    joint.constraint_->SetHighLimit(Vector2(100.0f, 0.0f));
+    joint.constraint_->SetMotorTargetPosition(80.0f);
+    joint.constraint_->SetMotorMode(CONSTRAINT_MOTOR_POSITION);
+
+    Tests::StepPhysics(joint.world_, 300);
+    CHECK(joint.Rotation().RollAngle() == Catch::Approx(80.0f).margin(1.0f));
+    REQUIRE_FALSE(joint.own_->IsActive());
+
+    // A new target wakes the body
+    joint.constraint_->SetMotorTargetPosition(30.0f);
+    Tests::StepPhysics(joint.world_, 300);
+    CHECK(joint.Rotation().RollAngle() == Catch::Approx(30.0f).margin(1.0f));
+}
+
+TEST_CASE("A position motor reaches the target length", "[constraint]")
+{
+    Joint joint(CONSTRAINT_SLIDER, Vector3(3.0f, 0.0f, 0.0f), Vector3(3.0f, 0.0f, 0.0f));
+    joint.constraint_->SetLowLimit(Vector2(1.0f, 0.0f));
+    joint.constraint_->SetHighLimit(Vector2(-1.0f, 0.0f));
+    joint.constraint_->SetMotorTargetPosition(2.0f);
+    joint.constraint_->SetMotorMode(CONSTRAINT_MOTOR_POSITION);
+
+    Tests::StepPhysics(joint.world_, 300);
+    CHECK(joint.Position().x_ == Catch::Approx(5.0f).margin(0.05f));
+
+    joint.constraint_->SetMotorMode(CONSTRAINT_MOTOR_VELOCITY);
+    joint.constraint_->SetMotorTargetVelocity(-1.0f);
+    Tests::StepPhysics(joint.world_, 60);
+    CHECK(joint.Position().x_ == Catch::Approx(4.0f).margin(0.1f));
+}
+
+TEST_CASE("A motor with zero maximum force does not move", "[constraint]")
+{
+    const ConstraintType type = GENERATE(CONSTRAINT_HINGE, CONSTRAINT_SLIDER);
+    Joint joint(type, Vector3(2.0f, 0.0f, 0.0f), Vector3(1.0f, 0.0f, 0.0f));
+    joint.constraint_->SetLowLimit(Vector2(1.0f, 0.0f));
+    joint.constraint_->SetHighLimit(Vector2(-1.0f, 0.0f));
+    joint.constraint_->SetMotorMaxForce(0.0f);
+    joint.constraint_->SetMotorTargetVelocity(30.0f);
+    joint.constraint_->SetMotorMode(CONSTRAINT_MOTOR_VELOCITY);
+
+    Tests::StepPhysics(joint.world_, 60);
+    CHECK(joint.Position().Equals(Vector3(2.0f, 0.0f, 0.0f), 0.01f));
+    CHECK(Abs(joint.Rotation().RollAngle()) < 0.1f);
+}
+
+TEST_CASE("Motor values are saved with the scene", "[constraint]")
+{
+    Joint joint(CONSTRAINT_HINGE, Vector3(2.0f, 0.0f, 0.0f), Vector3(1.0f, 0.0f, 0.0f));
+    joint.constraint_->SetHighLimit(Vector2(90.0f, 0.0f));
+    joint.constraint_->SetMotorMode(CONSTRAINT_MOTOR_POSITION);
+    joint.constraint_->SetMotorTargetVelocity(5.0f);
+    joint.constraint_->SetMotorTargetPosition(40.0f);
+    joint.constraint_->SetMotorMaxForce(500.0f);
+    joint.constraint_->SetMotorSpringFrequency(3.0f);
+    joint.constraint_->SetMotorSpringDamping(0.8f);
+    VectorBuffer buffer;
+    REQUIRE(joint.scene_->SaveXML(buffer));
+    buffer.Seek(0);
+
+    auto scene = MakeShared<Scene>(joint.context_);
+    REQUIRE(scene->LoadXML(buffer));
+    auto* constraint = scene->GetChild("Own")->GetComponent<Constraint>();
+    REQUIRE(constraint);
+    CHECK(constraint->GetMotorMode() == CONSTRAINT_MOTOR_POSITION);
+    CHECK(constraint->GetMotorTargetVelocity() == 5.0f);
+    CHECK(constraint->GetMotorTargetPosition() == 40.0f);
+    CHECK(constraint->GetMotorMaxForce() == 500.0f);
+    CHECK(constraint->GetMotorSpringFrequency() == 3.0f);
+    CHECK(constraint->GetMotorSpringDamping() == 0.8f);
+
+    Tests::StepPhysics(scene->GetComponent<PhysicsWorld>(), 300);
+    CHECK(scene->GetChild("Own")->GetWorldRotation().RollAngle() == Catch::Approx(40.0f).margin(1.0f));
 }

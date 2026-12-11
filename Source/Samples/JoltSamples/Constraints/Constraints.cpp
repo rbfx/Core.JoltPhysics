@@ -51,6 +51,7 @@ void Constraints::CreateScene()
     // The sample can start again, so remove the pointers to the old scene
     constraints_.clear();
     direction_ = 1.0f;
+    motorTime_ = 0.0f;
 
     scene_ = new Scene(context_);
     scene_->CreateComponent<Octree>();
@@ -149,9 +150,28 @@ void Constraints::CreateScene()
     resting_[1]->SetLinearRestThreshold(0.0f);
     resting_[1]->SetAngularRestThreshold(0.0f);
 
+    // Velocity motor: the powered door turns between the limits
+    CreateModel(Vector3(-12.1f, 1.6f, 0.0f), Vector3(0.2f, 3.2f, 0.2f), "StoneTiled");
+    RigidBody* poweredDoor = CreateBox(Vector3(-10.9f, 1.6f, 0.0f), Vector3(2.0f, 3.0f, 0.2f), 3.0f);
+    poweredDoor_ = Join(poweredDoor, CONSTRAINT_HINGE, nullptr, Vector3(-11.9f, 1.6f, 0.0f), Vector3::UP);
+    poweredDoor_->SetHighLimit(Vector2(90.0f, 0.0f));
+    poweredDoor_->SetMotorMaxForce(100.0f);
+    poweredDoor_->SetMotorMode(CONSTRAINT_MOTOR_VELOCITY);
+    CreateLabel(Vector3(-10.9f, 3.6f, 0.0f), "Velocity motor");
+
+    // Position motor: the lift carries a box
+    const Vector3 liftBase(10.5f, 0.3f, 0.0f);
+    RigidBody* platform = CreateBox(liftBase, Vector3(2.0f, 0.3f, 2.0f), 2.0f, "StoneTiled");
+    CreateBox(liftBase + Vector3(0.0f, 0.5f, 0.0f), Vector3(0.6f, 0.6f, 0.6f), 0.5f);
+    lift_ = Join(platform, CONSTRAINT_SLIDER, nullptr, liftBase, Vector3::UP);
+    lift_->SetHighLimit(Vector2(3.0f, 0.0f));
+    lift_->SetMotorSpringFrequency(4.0f);
+    lift_->SetMotorMode(CONSTRAINT_MOTOR_POSITION);
+    CreateLabel(Vector3(10.5f, 6.0f, 0.0f), "Position motor");
+
     cameraNode_ = scene_->CreateChild("Camera");
     cameraNode_->CreateComponent<Camera>()->SetFarClip(500.0f);
-    cameraNode_->SetPosition(Vector3(0.0f, 4.6f, -18.0f));
+    cameraNode_->SetPosition(Vector3(0.0f, 4.6f, -24.0f));
 
     // The door and the resting bodies get no impulse at the start
     chainEnd_->ApplyImpulse(Vector3(4.0f, 0.0f, 1.0f));
@@ -168,7 +188,8 @@ void Constraints::CreateInstructions()
     auto* text = GetUIRoot()->CreateChild<Text>();
     text->SetText(
         "Constraints: point, hinge, slider, cone twist,\n"
-        "soft limits, disable collision, zero rest threshold\n"
+        "soft limits, disable collision,\n"
+        "zero rest threshold, motors\n"
         "R: impulse  Space: debug draw  WASD, mouse: move"
     );
     text->SetFont(cache->GetResource<Font>("Fonts/Anonymous Pro.ttf"), 15);
@@ -247,8 +268,23 @@ void Constraints::Kick()
         body->ApplyImpulse(Vector3(2.0f * direction_, 0.0f, 0.0f));
 }
 
+void Constraints::UpdateMotors(float timeStep)
+{
+    motorTime_ += timeStep;
+    const bool forward = static_cast<int>(motorTime_ / 3.0f) % 2 == 0;
+
+    poweredDoor_->SetMotorTargetVelocity(forward ? 45.0f : -45.0f);
+
+    // Move the target slowly, so that the box stays on the platform
+    const float goal = forward ? 0.0f : 3.0f;
+    const float position = lift_->GetMotorTargetPosition();
+    lift_->SetMotorTargetPosition(position + Clamp(goal - position, -timeStep, timeStep));
+}
+
 void Constraints::Update(float timeStep)
 {
+    UpdateMotors(timeStep);
+
     for (int i = 0; i < 2; ++i)
     {
         restLabels_[i]->SetText(Format("{}\n{}", i == 0 ? "Default" : "Threshold 0",

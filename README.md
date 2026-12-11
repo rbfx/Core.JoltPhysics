@@ -39,6 +39,45 @@ cmake-build/dev/bin/RelWithDebInfo/JoltDemo
 `JoltDemo` is a port of the sample `11_Physics`. The option `RBFXJOLT_SAMPLES` controls it.
 For an automatic run, set `JOLTDEMO_FRAMES` (frame limit) and `JOLTDEMO_SCREENSHOT` (PNG path).
 
+## Samples
+
+`JoltSamples` contains the samples in `Source/Samples/JoltSamples`.
+
+| Name | Content |
+| --- | --- |
+| `AdvancedNetworking` | Network replication with prediction and server-side raycasts. |
+| `Constraints` | All constraint types, limits and motors. |
+| `ContactHooks` | A conveyor belt and a one-way platform. |
+| `KinematicCharacter` | A character with a kinematic controller. |
+| `Physics` | Static and dynamic boxes, debug geometry, scene save and load. |
+| `Queries` | Physics queries and collision events. |
+| `Ragdolls` | Characters that become ragdolls on collision. |
+| `RayCast` | A physics ray cast and a scene ray cast. |
+| `RaycastVehicle` | A vehicle with ray cast wheels. |
+| `SceneReplication` | Network replication of a physics scene. |
+| `Shapes` | The collision shape types. |
+| `StressTest` | Many bodies on a mesh scene. |
+
+Run one sample. PageUp and PageDown change the sample.
+
+```bash
+cmake-build/dev/bin/RelWithDebInfo/JoltSamples --sample <Name>
+```
+
+For an automatic run, set `JOLTSAMPLES_FRAMES` (frame limit) and `JOLTSAMPLES_SCREENSHOT` (PNG path).
+
+The network samples need two processes. The client connects to `localhost`.
+
+```bash
+cmake-build/dev/bin/RelWithDebInfo/JoltSamples --sample SceneReplication StartServer
+cmake-build/dev/bin/RelWithDebInfo/JoltSamples --sample SceneReplication Connect
+```
+
+```bash
+cmake-build/dev/bin/RelWithDebInfo/JoltSamples --sample AdvancedNetworking StartServer
+cmake-build/dev/bin/RelWithDebInfo/JoltSamples --sample AdvancedNetworking Connect
+```
+
 ## Use
 
 Load `Plugin.Jolt` as an rbfx plugin. The plugin registers the physics components.
@@ -64,6 +103,22 @@ Jolt types replace the Bullet types:
 | `PhysicsWorld::OnContactValidate`, `OnContactSettings` (handler arguments) | `JPH::Body`, `JPH::ContactManifold`, `JPH::ContactSettings` |
 
 A user constraint that you attach to `RigidBody::GetBody()` stays when the wrapper destroys the body. Remove the constraint first.
+
+## Constraint motors
+
+Hinge and slider constraints have a motor. The motor settings are attributes of `Constraint`.
+
+| Attribute | Hinge | Slider | Default |
+| --- | --- | --- | --- |
+| Motor Mode | `Off`, `Velocity`, `Position` | same | `Off` |
+| Motor Target Velocity | degrees per second | units per second | 0 |
+| Motor Target Position | degrees | length | 0 |
+| Motor Max Force | torque | force | `M_LARGE_VALUE` |
+| Motor Spring Frequency | Hz, position mode | same | 2 |
+| Motor Spring Damping | damping ratio, position mode | same | 1 |
+
+The limits apply to the motor. Equal limits lock the axis. A low limit above the high limit removes the limit.
+Point and cone twist constraints ignore the motor.
 
 ## Contact hooks
 

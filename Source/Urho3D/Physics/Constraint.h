@@ -27,6 +27,14 @@ enum ConstraintType
     CONSTRAINT_CONETWIST
 };
 
+/// Constraint motor modes. Only hinge and slider constraints have a motor.
+enum ConstraintMotorMode
+{
+    CONSTRAINT_MOTOR_OFF = 0,
+    CONSTRAINT_MOTOR_VELOCITY,
+    CONSTRAINT_MOTOR_POSITION
+};
+
 class PhysicsWorld;
 class RigidBody;
 
@@ -97,6 +105,24 @@ public:
     /// Set whether to disable collisions between connected bodies.
     /// @property
     void SetDisableCollision(bool disable);
+    /// Set motor mode.
+    /// @property
+    void SetMotorMode(ConstraintMotorMode mode);
+    /// Set velocity of the velocity motor: degrees per second (hinge) or units per second (slider).
+    /// @property
+    void SetMotorTargetVelocity(float velocity);
+    /// Set target of the position motor: angle in degrees (hinge) or length (slider). The limits still apply.
+    /// @property
+    void SetMotorTargetPosition(float position);
+    /// Set maximum motor torque (hinge) or force (slider).
+    /// @property
+    void SetMotorMaxForce(float force);
+    /// Set frequency in Hz of the position motor spring.
+    /// @property
+    void SetMotorSpringFrequency(float frequency);
+    /// Set damping ratio of the position motor spring.
+    /// @property
+    void SetMotorSpringDamping(float damping);
 
     /// Return physics world.
     PhysicsWorld* GetPhysicsWorld() const { return physicsWorld_; }
@@ -156,6 +182,30 @@ public:
     /// @property
     bool GetDisableCollision() const { return disableCollision_; }
 
+    /// Return motor mode.
+    /// @property
+    ConstraintMotorMode GetMotorMode() const { return motorMode_; }
+
+    /// Return velocity of the velocity motor.
+    /// @property
+    float GetMotorTargetVelocity() const { return motorTargetVelocity_; }
+
+    /// Return target of the position motor.
+    /// @property
+    float GetMotorTargetPosition() const { return motorTargetPosition_; }
+
+    /// Return maximum motor torque or force.
+    /// @property
+    float GetMotorMaxForce() const { return motorMaxForce_; }
+
+    /// Return frequency of the position motor spring.
+    /// @property
+    float GetMotorSpringFrequency() const { return motorSpringFrequency_; }
+
+    /// Return damping ratio of the position motor spring.
+    /// @property
+    float GetMotorSpringDamping() const { return motorSpringDamping_; }
+
     /// Release the constraint.
     void ReleaseConstraint();
     /// Apply constraint frames.
@@ -175,6 +225,8 @@ private:
     void ReleaseJoint();
     void ActivateBodies();
     void InvalidateContacts();
+    /// Apply the motor settings to the Jolt constraint and wake the bodies.
+    void ApplyMotor();
     /// Adjust other body position.
     void AdjustOtherBodyPosition();
     /// Mark constraint dirty.
@@ -214,6 +266,18 @@ private:
     unsigned otherBodyNodeID_;
     /// Disable collision between connected bodies flag.
     bool disableCollision_;
+    /// Motor mode.
+    ConstraintMotorMode motorMode_{CONSTRAINT_MOTOR_OFF};
+    /// Motor target velocity.
+    float motorTargetVelocity_{};
+    /// Motor target angle or length.
+    float motorTargetPosition_{};
+    /// Motor maximum torque or force. The default is practically unlimited.
+    float motorMaxForce_{M_LARGE_VALUE};
+    /// Motor spring frequency.
+    float motorSpringFrequency_{2.0f};
+    /// Motor spring damping ratio.
+    float motorSpringDamping_{1.0f};
     /// Recreate constraint flag.
     bool recreateConstraint_;
     /// Coordinate frames dirty flag.

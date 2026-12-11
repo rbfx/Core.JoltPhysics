@@ -20,6 +20,7 @@ class Text3D;
 /// This sample demonstrates:
 ///     - Point, hinge, slider and cone twist constraints
 ///     - Hard and soft (CFM > 0) limits
+///     - A velocity motor (powered door) and a position motor (lift)
 ///     - The disable collision flag of a constraint
 ///     - A rest threshold of zero, which keeps a body awake
 ///     - Debug geometry of constraints
@@ -50,6 +51,8 @@ private:
     Text3D* CreateLabel(const Vector3& position, const ea::string& text);
     /// Give the bodies an impulse. The direction alternates, because a body can rest at a limit.
     void Kick();
+    /// Change the targets of the motors with time.
+    void UpdateMotors(float timeStep);
     /// Move the camera and read the keys.
     void Update(float timeStep) override;
     /// Draw the constraint debug geometry.
@@ -62,6 +65,9 @@ private:
     RigidBody* overlap_[2]{};
     RigidBody* resting_[2]{};
     Text3D* restLabels_[2]{};
+    Constraint* poweredDoor_{};
+    Constraint* lift_{};
+    float motorTime_{};
     ea::vector<Constraint*> constraints_;
     float direction_{1.0f};
     bool drawDebug_{true};
