@@ -147,5 +147,5 @@ The sample `JoltSamples --sample ContactHooks` shows a conveyor belt and a one-w
 - Constraint ERP and CFM apply only to the linear limits of hinge and slider constraints, and only when CFM > 0.
 - The angular velocity of `KinematicCharacterController` does not rotate its shape.
 - The Jolt solver gives results that differ from Bullet.
-- The physics system has fixed capacities: 65536 bodies, 65536 body pairs and 10240 contact constraints.
+- The physics system has fixed capacities: 65536 bodies, 65536 body pairs and 65536 contact constraints.
   For a big scene, set `PhysicsWorld::config.maxBodies_`, `maxBodyPairs_` and `maxContactConstraints_` before you create the first `PhysicsWorld`.

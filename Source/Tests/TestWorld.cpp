@@ -6,14 +6,18 @@
 
 #include "Urho3D/Physics/CollisionShape.h"
 #include "Urho3D/Physics/KinematicCharacterController.h"
+#include "Urho3D/Physics/PhysicsEvents.h"
 #include "Urho3D/Physics/RigidBody.h"
 
+#include <Urho3D/IO/IOEvents.h>
+#include <Urho3D/IO/Log.h>
 #include <Urho3D/IO/MemoryBuffer.h>
 #include <Urho3D/IO/VectorBuffer.h>
 #include <Urho3D/Math/Ray.h>
 #include <Urho3D/Scene/LogicComponent.h>
 
 #include <Jolt/Jolt.h>
+#include <Jolt/Physics/Body/Body.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 
 #include <catch2/catch_amalgamated.hpp>
@@ -35,6 +39,14 @@ public:
 
     unsigned numFixedUpdates_{};
     unsigned numFixedPostUpdates_{};
+};
+
+class Listener : public Object
+{
+    URHO3D_OBJECT(Listener, Object);
+
+public:
+    using Object::Object;
 };
 
 } // namespace
@@ -423,4 +435,60 @@ TEST_CASE("A kinematic body does not sleep", "[world]")
     box->SetUseGravity(false);
     Tests::StepPhysics(world, 300);
     CHECK_FALSE(box->IsActive());
+}
+
+TEST_CASE("The adaptive time step shows the current body pose with interpolation", "[world]")
+{
+    auto context = Tests::MakePhysicsTestContext();
+    auto scene = MakeShared<Scene>(context);
+    auto* world = scene->CreateComponent<PhysicsWorld>();
+    world->SetMaxSubSteps(-1);
+    world->SetInterpolation(true);
+
+    RigidBody* box = CreateBox(scene, Vector3(0.0f, 10.0f, 0.0f), Vector3::ONE, 1.0f);
+    Tests::StepPhysics(world, 3);
+    CHECK(box->GetNode()->GetWorldPosition().y_ < 10.0f);
+    CHECK(box->GetNode()->GetWorldPosition().y_ == Catch::Approx(box->GetBody()->GetPosition().GetY()).margin(1e-5f));
+}
+
+TEST_CASE("SetMaxSubSteps limits the number of steps in a frame", "[world]")
+{
+    auto context = Tests::MakePhysicsTestContext();
+    auto scene = MakeShared<Scene>(context);
+    auto* world = scene->CreateComponent<PhysicsWorld>();
+    world->SetFps(60);
+    world->SetMaxSubSteps(2);
+
+    unsigned numSteps = 0;
+    auto counter = MakeShared<Listener>(context);
+    counter->SubscribeToEvent(world, E_PHYSICSPRESTEP, [&](VariantMap&) { ++numSteps; });
+    world->Update(1.0f);
+    CHECK(numSteps == 2);
+}
+
+TEST_CASE("A body over the capacity gives a log error and no crash", "[world]")
+{
+    const unsigned oldMaxBodies = PhysicsWorld::config.maxBodies_;
+    PhysicsWorld::config.maxBodies_ = 4;
+
+    unsigned numErrors = 0;
+    {
+        auto context = Tests::MakePhysicsTestContext();
+        auto scene = MakeShared<Scene>(context);
+        auto* world = scene->CreateComponent<PhysicsWorld>();
+        auto listener = MakeShared<Listener>(context);
+        listener->SubscribeToEvent(E_LOGMESSAGE, [&](VariantMap& data)
+        {
+            numErrors += data[LogMessage::P_LEVEL].GetInt() == LOG_ERROR ? 1 : 0;
+        });
+
+        for (unsigned i = 0; i < 4; ++i)
+            CreateBox(scene, Vector3(i * 3.0f, 0.0f, 0.0f), Vector3::ONE, 1.0f);
+        CHECK(numErrors == 0);
+        CreateBox(scene, Vector3(20.0f, 0.0f, 0.0f), Vector3::ONE, 1.0f);
+        CHECK(numErrors > 0);
+        Tests::StepPhysics(world, 5);
+    }
+
+    PhysicsWorld::config.maxBodies_ = oldMaxBodies;
 }
