@@ -16,19 +16,10 @@
 #include <catch2/catch_amalgamated.hpp>
 
 using namespace Urho3D;
+using Tests::CreateBox;
 
 namespace
 {
-
-RigidBody* CreateBox(Scene* scene, const char* name, const Vector3& position, float mass)
-{
-    Node* node = scene->CreateChild(name);
-    node->SetPosition(position);
-    auto* body = node->CreateComponent<RigidBody>();
-    node->CreateComponent<CollisionShape>()->SetBox(Vector3::ONE);
-    body->SetMass(mass);
-    return body;
-}
 
 /// Static anchor at the origin and a dynamic box, with gravity off and the pivot at the given world position.
 struct Joint
@@ -40,8 +31,8 @@ struct Joint
     {
         world_->SetGravity(Vector3::ZERO);
         world_->SetInterpolation(false);
-        other_ = CreateBox(scene_, "Other", Vector3::ZERO, 0.0f);
-        own_ = CreateBox(scene_, "Own", ownPosition, 1.0f);
+        other_ = CreateBox(scene_, "Other", Vector3::ZERO, Vector3::ONE, 0.0f);
+        own_ = CreateBox(scene_, "Own", ownPosition, Vector3::ONE, 1.0f);
         constraint_ = own_->GetNode()->CreateComponent<Constraint>();
         constraint_->SetConstraintType(type);
         constraint_->SetOtherBody(other_);
@@ -142,8 +133,8 @@ TEST_CASE("Disable collision stops the contacts of the constrained bodies", "[co
     auto context = Tests::MakePhysicsTestContext();
     auto scene = MakeShared<Scene>(context);
     auto* world = scene->CreateComponent<PhysicsWorld>();
-    RigidBody* ground = CreateBox(scene, "Ground", Vector3::ZERO, 0.0f);
-    RigidBody* box = CreateBox(scene, "Box", Vector3(0.0f, 2.0f, 0.0f), 1.0f);
+    RigidBody* ground = CreateBox(scene, "Ground", Vector3::ZERO, Vector3::ONE, 0.0f);
+    RigidBody* box = CreateBox(scene, "Box", Vector3(0.0f, 2.0f, 0.0f), Vector3::ONE, 1.0f);
 
     auto* constraint = box->GetNode()->CreateComponent<Constraint>();
     constraint->SetConstraintType(CONSTRAINT_SLIDER);
@@ -261,16 +252,16 @@ TEST_CASE("A body with a zero rest threshold never sleeps", "[constraint]")
     auto context = Tests::MakePhysicsTestContext();
     auto scene = MakeShared<Scene>(context);
     auto* world = scene->CreateComponent<PhysicsWorld>();
-    CreateBox(scene, "Floor", Vector3::ZERO, 0.0f);
-    RigidBody* linear = CreateBox(scene, "Linear", Vector3(0.0f, 1.0f, 0.0f), 1.0f);
+    CreateBox(scene, "Floor", Vector3::ZERO, Vector3::ONE, 0.0f);
+    RigidBody* linear = CreateBox(scene, "Linear", Vector3(0.0f, 1.0f, 0.0f), Vector3::ONE, 1.0f);
     linear->SetLinearRestThreshold(0.0f);
-    RigidBody* angular = CreateBox(scene, "Angular", Vector3(0.0f, 2.0f, 0.0f), 1.0f);
+    RigidBody* angular = CreateBox(scene, "Angular", Vector3(0.0f, 2.0f, 0.0f), Vector3::ONE, 1.0f);
     angular->SetAngularRestThreshold(0.0f);
     // Creates the body again
     angular->SetEnabled(false);
     angular->SetEnabled(true);
-    CreateBox(scene, "FloorOfDefault", Vector3(5.0f, 0.0f, 0.0f), 0.0f);
-    RigidBody* normal = CreateBox(scene, "Default", Vector3(5.0f, 1.0f, 0.0f), 1.0f);
+    CreateBox(scene, "FloorOfDefault", Vector3(5.0f, 0.0f, 0.0f), Vector3::ONE, 0.0f);
+    RigidBody* normal = CreateBox(scene, "Default", Vector3(5.0f, 1.0f, 0.0f), Vector3::ONE, 1.0f);
 
     Tests::StepPhysics(world, 300);
     CHECK(linear->IsActive());

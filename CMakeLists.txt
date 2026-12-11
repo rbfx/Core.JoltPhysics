@@ -85,6 +85,5 @@ if (RBFXJOLT_TESTING AND NOT EMSCRIPTEN AND NOT MOBILE AND NOT UWP AND NOT IOS)
 endif ()
 
 if (RBFXJOLT_SAMPLES)
-    add_subdirectory (Source/Samples/JoltDemo)
     add_subdirectory (Source/Samples/JoltSamples)
 endif ()

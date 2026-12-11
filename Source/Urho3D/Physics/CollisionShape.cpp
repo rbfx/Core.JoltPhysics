@@ -193,22 +193,6 @@ TriangleMeshData::~TriangleMeshData()
         shape_->Release();
 }
 
-GImpactMeshData::GImpactMeshData(Model* model, unsigned lodLevel)
-    : shape_(CreateMeshShape(model, lodLevel))
-{
-}
-
-GImpactMeshData::GImpactMeshData(CustomGeometry* custom)
-    : shape_(CreateMeshShape(custom))
-{
-}
-
-GImpactMeshData::~GImpactMeshData()
-{
-    if (shape_)
-        shape_->Release();
-}
-
 ConvexData::ConvexData(Model* model, unsigned lodLevel)
 {
     ea::vector<Vector3> vertices;
@@ -432,9 +416,8 @@ JPH::Ref<JPH::Shape> CreateCollisionGeometryDataShape(ShapeType shapeType, Colli
     switch (shapeType)
     {
     case SHAPE_TRIANGLEMESH:
-        return scaleShape(static_cast<TriangleMeshData*>(geometry)->shape_);
     case SHAPE_GIMPACTMESH:
-        return scaleShape(static_cast<GImpactMeshData*>(geometry)->shape_);
+        return scaleShape(static_cast<TriangleMeshData*>(geometry)->shape_);
     case SHAPE_CONVEXHULL:
         {
             auto* convex = static_cast<ConvexData*>(geometry);

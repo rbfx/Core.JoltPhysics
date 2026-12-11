@@ -13,19 +13,10 @@
 #include <catch2/catch_amalgamated.hpp>
 
 using namespace Urho3D;
+using Tests::CreateBox;
 
 namespace
 {
-
-RigidBody* CreateBox(Scene* scene, const ea::string& name, const Vector3& position, const Vector3& size, float mass)
-{
-    Node* node = scene->CreateChild(name);
-    node->SetWorldPosition(position);
-    auto* body = node->CreateComponent<RigidBody>();
-    body->SetMass(mass);
-    node->CreateComponent<CollisionShape>()->SetBox(size);
-    return body;
-}
 
 /// Records the physics collision events as text.
 class EventLog : public Object

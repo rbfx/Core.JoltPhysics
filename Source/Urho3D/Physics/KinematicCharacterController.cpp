@@ -34,14 +34,18 @@ namespace
 class CharacterBodyFilter : public JPH::BodyFilter
 {
 public:
-    CharacterBodyFilter(const PhysicsWorld* world, unsigned layer, unsigned mask, unsigned ignoredBody, bool triggersOnly = false)
+    CharacterBodyFilter(
+        const PhysicsWorld* world, unsigned layer, unsigned mask, unsigned ignoredBody, bool triggersOnly = false)
         : group_(world->GetGroupFilter(), layer, mask)
         , ignoredBody_(ignoredBody)
         , triggersOnly_(triggersOnly)
     {
     }
 
-    bool ShouldCollide(const JPH::BodyID& bodyID) const override { return bodyID.GetIndexAndSequenceNumber() != ignoredBody_; }
+    bool ShouldCollide(const JPH::BodyID& bodyID) const override
+    {
+        return bodyID.GetIndexAndSequenceNumber() != ignoredBody_;
+    }
 
     bool ShouldCollideLocked(const JPH::Body& body) const override
     {
@@ -60,12 +64,14 @@ private:
 class TriggerContactListener : public JPH::CharacterContactListener
 {
 public:
-    void OnContactAdded(const JPH::CharacterVirtual*, const JPH::CharacterContact& contact, JPH::CharacterContactSettings& settings) override
+    void OnContactAdded(const JPH::CharacterVirtual*, const JPH::CharacterContact& contact,
+        JPH::CharacterContactSettings& settings) override
     {
         Apply(contact, settings);
     }
 
-    void OnContactPersisted(const JPH::CharacterVirtual*, const JPH::CharacterContact& contact, JPH::CharacterContactSettings& settings) override
+    void OnContactPersisted(const JPH::CharacterVirtual*, const JPH::CharacterContact& contact,
+        JPH::CharacterContactSettings& settings) override
     {
         Apply(contact, settings);
     }
@@ -169,10 +175,14 @@ void KinematicCharacterController::OnSceneSet(Scene* previousScene, Scene* scene
 
         physicsWorld_ = scene->GetOrCreateComponent<PhysicsWorld>();
         ActivateIfEnabled();
-        SubscribeToEvent(physicsWorld_, E_PHYSICSPREUPDATE, URHO3D_HANDLER(KinematicCharacterController, HandlePhysicsPreUpdate));
-        SubscribeToEvent(physicsWorld_, E_PHYSICSCHARACTERSTEP, URHO3D_HANDLER(KinematicCharacterController, HandlePhysicsCharacterStep));
-        SubscribeToEvent(physicsWorld_, E_PHYSICSPOSTSTEP, URHO3D_HANDLER(KinematicCharacterController, HandlePhysicsPostStep));
-        SubscribeToEvent(physicsWorld_, E_PHYSICSPOSTUPDATE, URHO3D_HANDLER(KinematicCharacterController, HandlePhysicsPostUpdate));
+        SubscribeToEvent(
+            physicsWorld_, E_PHYSICSPREUPDATE, URHO3D_HANDLER(KinematicCharacterController, HandlePhysicsPreUpdate));
+        SubscribeToEvent(physicsWorld_, E_PHYSICSCHARACTERSTEP,
+            URHO3D_HANDLER(KinematicCharacterController, HandlePhysicsCharacterStep));
+        SubscribeToEvent(
+            physicsWorld_, E_PHYSICSPOSTSTEP, URHO3D_HANDLER(KinematicCharacterController, HandlePhysicsPostStep));
+        SubscribeToEvent(
+            physicsWorld_, E_PHYSICSPOSTUPDATE, URHO3D_HANDLER(KinematicCharacterController, HandlePhysicsPostUpdate));
     }
     else
     {
@@ -200,7 +210,8 @@ void KinematicCharacterController::HandlePhysicsCharacterStep(StringHash eventTy
     if (timeStep <= 0.0f)
         return;
 
-    // shortcut: the angular velocity only decays, it does not rotate the shape. The original never rotates the node by it.
+    // shortcut: the angular velocity only decays, it does not rotate the shape.
+    // The original never rotates the node by it.
     angularVelocity_ *= Pow(1.0f - angularDamping_, timeStep);
 
     const float damping = Pow(1.0f - linearDamping_, timeStep);
@@ -210,7 +221,8 @@ void KinematicCharacterController::HandlePhysicsCharacterStep(StringHash eventTy
 
     JPH::PhysicsSystem* system = physicsWorld_->GetWorld();
     const JPH::Vec3 up = ToJoltVec3(up_);
-    character_->SetLinearVelocity(ToJoltVec3(walkIncrement_ / timeStep + (verticalVelocity_ > 0.0f ? jumpAxis_ : up_) * verticalVelocity_));
+    character_->SetLinearVelocity(
+        ToJoltVec3(walkIncrement_ / timeStep + (verticalVelocity_ > 0.0f ? jumpAxis_ : up_) * verticalVelocity_));
 
     JPH::CharacterVirtual::ExtendedUpdateSettings settings;
     settings.mStickToFloorStepDown = -stepHeight_ * up;
@@ -219,13 +231,15 @@ void KinematicCharacterController::HandlePhysicsCharacterStep(StringHash eventTy
     static JPH::TempAllocatorMalloc allocator;
     const JPH::RVec3 oldPosition = character_->GetPosition();
     character_->ExtendedUpdate(timeStep, ToJoltVec3(gravity_), settings,
-        system->GetDefaultBroadPhaseLayerFilter(OBJECT_LAYER_MOVING), system->GetDefaultLayerFilter(OBJECT_LAYER_MOVING),
+        system->GetDefaultBroadPhaseLayerFilter(OBJECT_LAYER_MOVING),
+        system->GetDefaultLayerFilter(OBJECT_LAYER_MOVING),
         CharacterBodyFilter(physicsWorld_, colLayer_, colMask_, innerBodyId_), JPH::ShapeFilter(), allocator);
 
     onGround_ = character_->GetGroundState() == JPH::CharacterBase::EGroundState::OnGround && verticalVelocity_ <= 0.0f;
     const float rise = JPH::Vec3(character_->GetPosition() - oldPosition).Dot(up);
     // Stop on the floor, and stop the rise at a ceiling
-    if (onGround_ || (verticalVelocity_ > 0.0f && rise < 0.5f * verticalVelocity_ * jumpAxis_.DotProduct(up_) * timeStep))
+    if (onGround_
+        || (verticalVelocity_ > 0.0f && rise < 0.5f * verticalVelocity_ * jumpAxis_.DotProduct(up_) * timeStep))
         verticalVelocity_ = 0.0f;
 
     // The physics step moves the inner body to the new position and gives it the matching velocity
@@ -268,7 +282,8 @@ void KinematicCharacterController::HandlePhysicsPostUpdate(StringHash eventType,
     node_->SetWorldPosition(latestPosition_);
 }
 
-void KinematicCharacterController::SendCollisionEvent(StringHash physicsEvent, StringHash nodeEvent, RigidBody* otherBody)
+void KinematicCharacterController::SendCollisionEvent(
+    StringHash physicsEvent, StringHash nodeEvent, RigidBody* otherBody)
 {
     if (!otherBody)
         return;
@@ -311,8 +326,9 @@ void KinematicCharacterController::ActivateTriggers()
     JPH::PhysicsSystem* system = physicsWorld_->GetWorld();
     JPH::AllHitCollisionCollector<JPH::CollideShapeCollector> collector;
     system->GetNarrowPhaseQuery().CollideShape(character_->GetShape(), JPH::Vec3::sReplicate(1.0f),
-        JPH::RMat44::sRotationTranslation(character_->GetRotation(), character_->GetPosition()), JPH::CollideShapeSettings(),
-        character_->GetPosition(), collector, system->GetDefaultBroadPhaseLayerFilter(OBJECT_LAYER_MOVING),
+        JPH::RMat44::sRotationTranslation(character_->GetRotation(), character_->GetPosition()),
+        JPH::CollideShapeSettings(), character_->GetPosition(), collector,
+        system->GetDefaultBroadPhaseLayerFilter(OBJECT_LAYER_MOVING),
         system->GetDefaultLayerFilter(OBJECT_LAYER_MOVING),
         CharacterBodyFilter(physicsWorld_, colLayer_, colMask_, innerBodyId_, true));
 
@@ -373,7 +389,7 @@ JPH::Shape* KinematicCharacterController::GetOrCreateShape()
 void KinematicCharacterController::ResetShape()
 {
     const float radius = Max(diameter_, 0.02f) * 0.5f;
-    const float halfHeight = Max(height_ - diameter_, 0.0f) * 0.5f;
+    const float halfHeight = GetHalfHeight();
     JPH::Shape* shape = halfHeight > 0.0f ? static_cast<JPH::Shape*>(new JPH::CapsuleShape(halfHeight, radius))
                                           : static_cast<JPH::Shape*>(new JPH::SphereShape(radius));
     shape->AddRef();
@@ -409,13 +425,12 @@ void KinematicCharacterController::AddKinematicToWorld()
     if (!physicsWorld_ || !node_ || character_)
         return;
 
-    const float halfHeight = Max(height_ - diameter_, 0.0f) * 0.5f;
     JPH::CharacterVirtualSettings settings;
     settings.mShape = GetOrCreateShape();
     // Only contacts on the lower cap support the character
-    settings.mSupportingVolume = JPH::Plane(JPH::Vec3::sAxisY(), halfHeight);
-    character_ = ea::make_unique<JPH::CharacterVirtual>(&settings, ToJoltVec3(node_->GetWorldPosition() + colShapeOffset_),
-        JPH::Quat::sIdentity(), physicsWorld_->GetWorld());
+    settings.mSupportingVolume = JPH::Plane(JPH::Vec3::sAxisY(), GetHalfHeight());
+    character_ = ea::make_unique<JPH::CharacterVirtual>(&settings,
+        ToJoltVec3(node_->GetWorldPosition() + colShapeOffset_), JPH::Quat::sIdentity(), physicsWorld_->GetWorld());
 
     ApplySettings(false);
     WarpKinematic(node_->GetWorldPosition());
@@ -568,14 +583,24 @@ void KinematicCharacterController::SetGravity(const Vector3& gravity)
         ApplySettings(false);
 }
 
+float KinematicCharacterController::GetHalfHeight() const
+{
+    return Max(height_ - diameter_, 0.0f) * 0.5f;
+}
+
+void KinematicCharacterController::ResetSize()
+{
+    ResetShape();
+    if (character_)
+        character_->SetSupportingVolume(JPH::Plane(JPH::Vec3::sAxisY(), GetHalfHeight()));
+}
+
 void KinematicCharacterController::SetHeight(float height)
 {
     if (height == height_)
         return;
     height_ = height;
-    ResetShape();
-    if (character_)
-        character_->SetSupportingVolume(JPH::Plane(JPH::Vec3::sAxisY(), Max(height_ - diameter_, 0.0f) * 0.5f));
+    ResetSize();
 }
 
 void KinematicCharacterController::SetDiameter(float diameter)
@@ -583,9 +608,7 @@ void KinematicCharacterController::SetDiameter(float diameter)
     if (diameter == diameter_)
         return;
     diameter_ = diameter;
-    ResetShape();
-    if (character_)
-        character_->SetSupportingVolume(JPH::Plane(JPH::Vec3::sAxisY(), Max(height_ - diameter_, 0.0f) * 0.5f));
+    ResetSize();
 }
 
 void KinematicCharacterController::SetActivateTriggers(bool activateTriggers)

@@ -42,18 +42,8 @@ struct TriangleMeshData : public CollisionGeometryData
     JPH::Shape* shape_{};
 };
 
-/// Triangle mesh geometry data.
-struct GImpactMeshData : public CollisionGeometryData
-{
-    /// Construct from a model.
-    GImpactMeshData(Model* model, unsigned lodLevel);
-    /// Construct from a custom geometry.
-    explicit GImpactMeshData(CustomGeometry* custom);
-    ~GImpactMeshData() override;
-
-    /// Jolt mesh collision shape. It holds a reference. A later step creates it.
-    JPH::Shape* shape_{};
-};
+/// GImpact mesh geometry data. Jolt uses the same mesh shape as for a triangle mesh.
+using GImpactMeshData = TriangleMeshData;
 
 /// Convex hull geometry data.
 struct ConvexData : public CollisionGeometryData

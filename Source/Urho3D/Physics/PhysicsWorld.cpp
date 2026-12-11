@@ -209,8 +209,7 @@ private:
         const JPH::Body& bodyB = flipped ? body1 : body2;
 
         ContactRecord record;
-        record.bodies_ = static_cast<unsigned long long>(bodyA.GetID().GetIndexAndSequenceNumber()) << 32
-            | bodyB.GetID().GetIndexAndSequenceNumber();
+        record.bodies_ = MakeBodyPairKey(bodyA.GetID(), bodyB.GetID());
         record.subShapes_ = static_cast<unsigned long long>(manifold.mSubShapeID1.GetValue()) << 32
             | manifold.mSubShapeID2.GetValue();
         record.bodyA_ = reinterpret_cast<RigidBody*>(bodyA.GetUserData());
@@ -282,7 +281,10 @@ public:
     void DrawLine(JPH::RVec3Arg from, JPH::RVec3Arg to, JPH::ColorArg color) override
     {
         if (debug_)
-            debug_->AddLine(ToVector3(from), ToVector3(to), Color(color.r / 255.0f, color.g / 255.0f, color.b / 255.0f), depthTest_);
+        {
+            const Color lineColor(color.r / 255.0f, color.g / 255.0f, color.b / 255.0f);
+            debug_->AddLine(ToVector3(from), ToVector3(to), lineColor, depthTest_);
+        }
     }
 
     void DrawText3D(JPH::RVec3Arg position, const std::string_view& text, JPH::ColorArg color, float height) override {}
@@ -341,7 +343,8 @@ RigidBody* GetRigidBody(JPH::PhysicsSystem& system, const JPH::BodyID& bodyID)
     return reinterpret_cast<RigidBody*>(system.GetBodyInterface().GetUserData(bodyID));
 }
 
-PhysicsRaycastResult MakeRaycastResult(JPH::PhysicsSystem& system, const Ray& ray, const JPH::RRayCast& rayCast, const JPH::RayCastResult& hit)
+PhysicsRaycastResult MakeRaycastResult(
+    JPH::PhysicsSystem& system, const Ray& ray, const JPH::RRayCast& rayCast, const JPH::RayCastResult& hit)
 {
     PhysicsRaycastResult result;
     result.position_ = ToVector3(rayCast.GetPointOnRay(hit.mFraction));
@@ -351,27 +354,16 @@ PhysicsRaycastResult MakeRaycastResult(JPH::PhysicsSystem& system, const Ray& ra
     if (lock.Succeeded())
     {
         const JPH::Body& body = lock.GetBody();
-        result.normal_ = ToVector3(body.GetWorldSpaceSurfaceNormal(hit.mSubShapeID2, rayCast.GetPointOnRay(hit.mFraction)));
+        result.normal_ =
+            GetRayHitNormal(body, hit.mSubShapeID2, rayCast.GetPointOnRay(hit.mFraction), ray.direction_);
         result.body_ = reinterpret_cast<RigidBody*>(body.GetUserData());
-        // The original physics turns the normal of a back face towards the ray
-        if (result.normal_.DotProduct(ray.direction_) > 0.0f)
-            result.normal_ = -result.normal_;
     }
     return result;
 }
 
-JPH::RayCastSettings MakeRayCastSettings()
-{
-    // A ray that starts inside a convex shape does not hit it, as in the original physics.
-    JPH::RayCastSettings settings;
-    settings.mTreatConvexAsSolid = false;
-    settings.mBackFaceModeTriangles = JPH::EBackFaceMode::CollideWithBackFaces;
-    return settings;
-}
-
-void CastShape(JPH::PhysicsSystem& system, PhysicsRaycastResult& result, const JPH::Shape* shape, const Vector3& startPos,
-    const Quaternion& startRot, const Vector3& endPos, const Quaternion& endRot, unsigned collisionMask,
-    JPH::BodyID ignoredBody = {})
+void CastShape(JPH::PhysicsSystem& system, PhysicsRaycastResult& result, const JPH::Shape* shape,
+    const Vector3& startPos, const Quaternion& startRot, const Vector3& endPos, const Quaternion& endRot,
+    unsigned collisionMask, JPH::BodyID ignoredBody = {})
 {
     JPH::ShapeCastSettings settings;
     settings.mBackFaceModeTriangles = JPH::EBackFaceMode::CollideWithBackFaces;
@@ -405,8 +397,8 @@ void CastShape(JPH::PhysicsSystem& system, PhysicsRaycastResult& result, const J
     ClearResult(result);
 }
 
-void CollideShape(JPH::PhysicsSystem& system, ea::vector<RigidBody*>& result, const JPH::Shape* shape, JPH::RMat44Arg centerOfMassTransform,
-    unsigned collisionMask, JPH::BodyID ignoredBody = {})
+void CollideShape(JPH::PhysicsSystem& system, ea::vector<RigidBody*>& result, const JPH::Shape* shape,
+    JPH::RMat44Arg centerOfMassTransform, unsigned collisionMask, JPH::BodyID ignoredBody = {})
 {
     JPH::AllHitCollisionCollector<JPH::CollideShapeCollector> collector;
     const QueryBodyFilter filter(collisionMask, ignoredBody);
@@ -476,10 +468,11 @@ struct PhysicsWorld::JoltData
             *objectVsBroadPhaseFilter_, objectLayerFilter_);
 
         // Combine friction and restitution as a product, as in the original physics
-        system_.SetCombineFriction([](const JPH::Body& lhs, const JPH::SubShapeID&, const JPH::Body& rhs, const JPH::SubShapeID&)
-            { return lhs.GetFriction() * rhs.GetFriction(); });
-        system_.SetCombineRestitution([](const JPH::Body& lhs, const JPH::SubShapeID&, const JPH::Body& rhs, const JPH::SubShapeID&)
-            { return lhs.GetRestitution() * rhs.GetRestitution(); });
+        system_.SetCombineFriction([](const JPH::Body& lhs, const JPH::SubShapeID&, const JPH::Body& rhs,
+                                       const JPH::SubShapeID&) { return lhs.GetFriction() * rhs.GetFriction(); });
+        system_.SetCombineRestitution(
+            [](const JPH::Body& lhs, const JPH::SubShapeID&, const JPH::Body& rhs, const JPH::SubShapeID&)
+        { return lhs.GetRestitution() * rhs.GetRestitution(); });
 
         system_.SetContactListener(&contactRecorder_);
 
@@ -538,7 +531,8 @@ void PhysicsWorld::RegisterObject(Context* context)
     URHO3D_ATTRIBUTE("Physics FPS", int, fps_, DEFAULT_FPS, AM_DEFAULT);
     URHO3D_ATTRIBUTE("Max Substeps", int, maxSubSteps_, 0, AM_DEFAULT);
     URHO3D_ACCESSOR_ATTRIBUTE("Solver Iterations", GetNumIterations, SetNumIterations, int, 10, AM_DEFAULT);
-    URHO3D_ATTRIBUTE("Net Max Angular Vel.", float, maxNetworkAngularVelocity_, DEFAULT_MAX_NETWORK_ANGULAR_VELOCITY, AM_DEFAULT);
+    URHO3D_ATTRIBUTE(
+        "Net Max Angular Vel.", float, maxNetworkAngularVelocity_, DEFAULT_MAX_NETWORK_ANGULAR_VELOCITY, AM_DEFAULT);
     URHO3D_ATTRIBUTE("Interpolation", bool, interpolation_, true, AM_DEFAULT);
     URHO3D_ATTRIBUTE("Internal Edge Utility", bool, internalEdge_, true, AM_DEFAULT);
     URHO3D_ACCESSOR_ATTRIBUTE("Split Impulse", GetSplitImpulse, SetSplitImpulse, bool, false, AM_DEFAULT);
@@ -617,11 +611,8 @@ void PhysicsWorld::StepSimulation(unsigned numSteps, float fixedTimeStep, float 
 
         for (const RollingRecord& record : jolt_->contactRecorder_.TakeRolling())
         {
-            for (const unsigned long long id : {record.bodies_ >> 32, record.bodies_})
-            {
-                ApplyRollingFriction(
-                    jolt_->system_, JPH::BodyID(static_cast<JPH::uint32>(id)), record.limit_, record.normal_);
-            }
+            for (const JPH::BodyID id : SplitBodyPairKey(record.bodies_))
+                ApplyRollingFriction(jolt_->system_, id, record.limit_, record.normal_);
         }
 
         // Sync the nodes after each substep, as in the original physics
@@ -689,7 +680,8 @@ void PhysicsWorld::SetSplitImpulse(bool enable)
     splitImpulse_ = enable;
 }
 
-void PhysicsWorld::Raycast(ea::vector<PhysicsRaycastResult>& result, const Ray& ray, float maxDistance, unsigned collisionMask)
+void PhysicsWorld::Raycast(
+    ea::vector<PhysicsRaycastResult>& result, const Ray& ray, float maxDistance, unsigned collisionMask)
 {
     URHO3D_PROFILE("PhysicsRaycast");
 
@@ -698,7 +690,8 @@ void PhysicsWorld::Raycast(ea::vector<PhysicsRaycastResult>& result, const Ray& 
 
     const JPH::RRayCast rayCast(ToJoltVec3(ray.origin_), ToJoltVec3(maxDistance * ray.direction_));
     JPH::AllHitCollisionCollector<JPH::CastRayCollector> collector;
-    jolt_->system_.GetNarrowPhaseQuery().CastRay(rayCast, MakeRayCastSettings(), collector, {}, {}, QueryBodyFilter(collisionMask));
+    jolt_->system_.GetNarrowPhaseQuery().CastRay(
+        rayCast, MakeRayCastSettings(), collector, {}, {}, QueryBodyFilter(collisionMask));
 
     for (const JPH::RayCastResult& hit : collector.mHits)
         result.push_back(MakeRaycastResult(jolt_->system_, ray, rayCast, hit));
@@ -706,7 +699,8 @@ void PhysicsWorld::Raycast(ea::vector<PhysicsRaycastResult>& result, const Ray& 
     ea::quick_sort(result.begin(), result.end(), CompareRaycastResults);
 }
 
-void PhysicsWorld::RaycastSingle(PhysicsRaycastResult& result, const Ray& ray, float maxDistance, unsigned collisionMask)
+void PhysicsWorld::RaycastSingle(
+    PhysicsRaycastResult& result, const Ray& ray, float maxDistance, unsigned collisionMask)
 {
     URHO3D_PROFILE("PhysicsRaycastSingle");
 
@@ -715,7 +709,8 @@ void PhysicsWorld::RaycastSingle(PhysicsRaycastResult& result, const Ray& ray, f
 
     const JPH::RRayCast rayCast(ToJoltVec3(ray.origin_), ToJoltVec3(maxDistance * ray.direction_));
     JPH::ClosestHitCollisionCollector<JPH::CastRayCollector> collector;
-    jolt_->system_.GetNarrowPhaseQuery().CastRay(rayCast, MakeRayCastSettings(), collector, {}, {}, QueryBodyFilter(collisionMask));
+    jolt_->system_.GetNarrowPhaseQuery().CastRay(
+        rayCast, MakeRayCastSettings(), collector, {}, {}, QueryBodyFilter(collisionMask));
 
     if (collector.HadHit())
         result = MakeRaycastResult(jolt_->system_, ray, rayCast, collector.mHit);
@@ -723,7 +718,8 @@ void PhysicsWorld::RaycastSingle(PhysicsRaycastResult& result, const Ray& ray, f
         ClearResult(result);
 }
 
-void PhysicsWorld::RaycastSingleSegmented(PhysicsRaycastResult& result, const Ray& ray, float maxDistance, float segmentDistance, unsigned collisionMask, float overlapDistance)
+void PhysicsWorld::RaycastSingleSegmented(PhysicsRaycastResult& result, const Ray& ray, float maxDistance,
+    float segmentDistance, unsigned collisionMask, float overlapDistance)
 {
     URHO3D_PROFILE("PhysicsRaycastSingleSegmented");
 
@@ -746,7 +742,8 @@ void PhysicsWorld::RaycastSingleSegmented(PhysicsRaycastResult& result, const Ra
 
         const JPH::RRayCast rayCast(ToJoltVec3(start), ToJoltVec3(end - start));
         JPH::ClosestHitCollisionCollector<JPH::CastRayCollector> collector;
-        jolt_->system_.GetNarrowPhaseQuery().CastRay(rayCast, MakeRayCastSettings(), collector, {}, {}, QueryBodyFilter(collisionMask));
+        jolt_->system_.GetNarrowPhaseQuery().CastRay(
+            rayCast, MakeRayCastSettings(), collector, {}, {}, QueryBodyFilter(collisionMask));
 
         if (collector.HadHit())
         {
@@ -764,7 +761,8 @@ void PhysicsWorld::RaycastSingleSegmented(PhysicsRaycastResult& result, const Ra
     ClearResult(result);
 }
 
-void PhysicsWorld::SphereCast(PhysicsRaycastResult& result, const Ray& ray, float radius, float maxDistance, unsigned collisionMask)
+void PhysicsWorld::SphereCast(
+    PhysicsRaycastResult& result, const Ray& ray, float radius, float maxDistance, unsigned collisionMask)
 {
     URHO3D_PROFILE("PhysicsSphereCast");
 
@@ -865,8 +863,8 @@ void PhysicsWorld::GetRigidBodies(ea::vector<RigidBody*>& result, const RigidBod
         return;
 
     const JPH::Body* joltBody = body->GetBody();
-    CollideShape(jolt_->system_, result, joltBody->GetShape(), joltBody->GetCenterOfMassTransform(), body->GetCollisionMask(),
-        joltBody->GetID());
+    CollideShape(jolt_->system_, result, joltBody->GetShape(), joltBody->GetCenterOfMassTransform(),
+        body->GetCollisionMask(), joltBody->GetID());
 }
 
 Vector3 PhysicsWorld::GetGravity() const
@@ -926,8 +924,8 @@ void PhysicsWorld::SendCollisionEvents()
             continue;
         if (pair.revisionA_ != pair.bodyA_->GetRevision() || pair.revisionB_ != pair.bodyB_->GetRevision())
             continue;
-        if (bodyInterface.IsAdded(JPH::BodyID(static_cast<JPH::uint32>(key >> 32)))
-            && bodyInterface.IsAdded(JPH::BodyID(static_cast<JPH::uint32>(key))))
+        const auto bodies = SplitBodyPairKey(key);
+        if (bodyInterface.IsAdded(bodies[0]) && bodyInterface.IsAdded(bodies[1]))
             currentCollisions_[key] = pair;
     }
 
@@ -1472,38 +1470,36 @@ void PhysicsWorld::PostStep(float timeStep)
     SendEvent(E_PHYSICSPOSTSTEP, eventData);
 }
 
+namespace
+{
+
+/// Call the function with a null pointer of each physics component type.
+template <class Function> void ForEachPhysicsType(const Function& function)
+{
+    const auto call = [&](auto*... types) { (function(types), ...); };
+    call(static_cast<CollisionShape*>(nullptr), static_cast<RigidBody*>(nullptr), static_cast<Constraint*>(nullptr),
+        static_cast<PhysicsWorld*>(nullptr), static_cast<RaycastVehicle*>(nullptr),
+        static_cast<RaycastVehicleWheel*>(nullptr), static_cast<KinematicCharacterController*>(nullptr),
+        static_cast<TriggerAnimator*>(nullptr));
+#ifdef URHO3D_NETWORK
+    call(static_cast<PredictedKinematicController*>(nullptr));
+#endif
+}
+
+} // namespace
+
 void RegisterPhysicsLibrary(Context* context)
 {
     InitializeJolt();
 
-    CollisionShape::RegisterObject(context);
-    RigidBody::RegisterObject(context);
-    Constraint::RegisterObject(context);
-    PhysicsWorld::RegisterObject(context);
-    RaycastVehicle::RegisterObject(context);
-    RaycastVehicleWheel::RegisterObject(context);
-    KinematicCharacterController::RegisterObject(context);
-    TriggerAnimator::RegisterObject(context);
-#ifdef URHO3D_NETWORK
-    PredictedKinematicController::RegisterObject(context);
-#endif
+    ForEachPhysicsType([&](auto* type) { std::remove_pointer_t<decltype(type)>::RegisterObject(context); });
 }
 
 void RegisterPhysicsLibrary(PluginApplication& plugin)
 {
     InitializeJolt();
 
-    plugin.RegisterObject<CollisionShape>();
-    plugin.RegisterObject<RigidBody>();
-    plugin.RegisterObject<Constraint>();
-    plugin.RegisterObject<PhysicsWorld>();
-    plugin.RegisterObject<RaycastVehicle>();
-    plugin.RegisterObject<RaycastVehicleWheel>();
-    plugin.RegisterObject<KinematicCharacterController>();
-    plugin.RegisterObject<TriggerAnimator>();
-#ifdef URHO3D_NETWORK
-    plugin.RegisterObject<PredictedKinematicController>();
-#endif
+    ForEachPhysicsType([&](auto* type) { plugin.RegisterObject<std::remove_pointer_t<decltype(type)>>(); });
 }
 
 }

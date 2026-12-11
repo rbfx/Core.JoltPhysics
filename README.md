@@ -34,11 +34,7 @@ For an SDK that has only the `RelWithDebInfo` configuration (the SDK must have `
 cmake -S . -B cmake-build/dev -G "Ninja Multi-Config" -DCMAKE_PREFIX_PATH=/path/to/rbfx/sdk -DCMAKE_CONFIGURATION_TYPES=RelWithDebInfo -DBUILD_SHARED_LIBS=ON
 cmake --build cmake-build/dev --config RelWithDebInfo
 cmake-build/dev/bin/RelWithDebInfo/Tests.Jolt
-cmake-build/dev/bin/RelWithDebInfo/JoltDemo
 ```
-
-`JoltDemo` is a port of the sample `11_Physics`. The option `RBFXJOLT_SAMPLES` controls it.
-For an automatic run, set `JOLTDEMO_FRAMES` (frame limit) and `JOLTDEMO_SCREENSHOT` (PNG path).
 
 ## CI
 

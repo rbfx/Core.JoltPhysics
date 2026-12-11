@@ -19,6 +19,7 @@
 #include <atomic>
 
 using namespace Urho3D;
+using Tests::CreateBox;
 
 namespace
 {
@@ -30,16 +31,6 @@ class Receiver : public Object
 public:
     using Object::Object;
 };
-
-RigidBody* CreateBox(Scene* scene, const Vector3& position, const Vector3& size, float mass)
-{
-    Node* node = scene->CreateChild("Box");
-    node->SetWorldPosition(position);
-    auto* body = node->CreateComponent<RigidBody>();
-    body->SetMass(mass);
-    node->CreateComponent<CollisionShape>()->SetBox(size);
-    return body;
-}
 
 struct ContactScene
 {

@@ -19,19 +19,10 @@
 #include <catch2/catch_amalgamated.hpp>
 
 using namespace Urho3D;
+using Tests::CreateBox;
 
 namespace
 {
-
-RigidBody* CreateBox(Scene* scene, const Vector3& position, const Vector3& size, float mass, Node* parent = nullptr)
-{
-    Node* node = (parent ? parent : scene)->CreateChild("Box");
-    node->SetWorldPosition(position);
-    auto* body = node->CreateComponent<RigidBody>();
-    body->SetMass(mass);
-    node->CreateComponent<CollisionShape>()->SetBox(size);
-    return body;
-}
 
 class StepCounter : public LogicComponent
 {
@@ -112,7 +103,7 @@ TEST_CASE("Parent and child bodies keep correct node transforms", "[world]")
     world->SetInterpolation(false);
 
     RigidBody* parent = CreateBox(scene, Vector3(0.0f, 5.0f, 0.0f), Vector3::ONE, 1.0f);
-    RigidBody* child = CreateBox(scene, Vector3(3.0f, 8.0f, 0.0f), Vector3::ONE, 1.0f, parent->GetNode());
+    RigidBody* child = CreateBox(parent->GetNode(), Vector3(3.0f, 8.0f, 0.0f), Vector3::ONE, 1.0f);
     child->SetLinearVelocity(Vector3(1.0f, 0.0f, 0.0f));
 
     Tests::StepPhysics(world, 30);

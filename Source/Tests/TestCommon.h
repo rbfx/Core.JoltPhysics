@@ -23,7 +23,8 @@
 namespace Tests
 {
 
-inline Urho3D::SharedPtr<Urho3D::Model> CreateModel(Urho3D::Context* context, const ea::vector<Urho3D::Vector3>& vertices, const ea::vector<unsigned short>& indices)
+inline Urho3D::SharedPtr<Urho3D::Model> CreateModel(Urho3D::Context* context,
+    const ea::vector<Urho3D::Vector3>& vertices, const ea::vector<unsigned short>& indices)
 {
     using namespace Urho3D;
     auto vertexBuffer = MakeShared<VertexBuffer>(context);
@@ -79,32 +80,33 @@ inline void StepPhysics(Urho3D::PhysicsWorld* world, unsigned numFrames, float t
 }
 
 /// Create a static body with a triangle mesh of the given vertices and indices.
-inline Urho3D::RigidBody* CreateMeshBody(Urho3D::Scene* scene, const ea::vector<Urho3D::Vector3>& vertices, const ea::vector<unsigned short>& indices)
+inline Urho3D::RigidBody* CreateMeshBody(Urho3D::Scene* scene, const ea::vector<Urho3D::Vector3>& vertices,
+    const ea::vector<unsigned short>& indices)
 {
     using namespace Urho3D;
-    Context* context = scene->GetContext();
-    auto vertexBuffer = MakeShared<VertexBuffer>(context);
-    vertexBuffer->SetShadowed(true);
-    vertexBuffer->SetSize(vertices.size(), MASK_POSITION);
-    vertexBuffer->Update(vertices.data());
-    auto indexBuffer = MakeShared<IndexBuffer>(context);
-    indexBuffer->SetShadowed(true);
-    indexBuffer->SetSize(indices.size(), false);
-    indexBuffer->Update(indices.data());
-
-    auto geometry = MakeShared<Geometry>(context);
-    geometry->SetVertexBuffer(0, vertexBuffer);
-    geometry->SetIndexBuffer(indexBuffer);
-    geometry->SetDrawRange(TRIANGLE_LIST, 0, indices.size(), 0, vertices.size());
-
-    auto model = MakeShared<Model>(context);
-    model->SetNumGeometries(1);
-    model->SetGeometry(0, 0, geometry);
-
     Node* node = scene->CreateChild("Mesh");
     auto* body = node->CreateComponent<RigidBody>();
-    node->CreateComponent<CollisionShape>()->SetTriangleMesh(model);
+    node->CreateComponent<CollisionShape>()->SetTriangleMesh(CreateModel(scene->GetContext(), vertices, indices));
     return body;
+}
+
+/// Create a body with a box shape in a new child node.
+inline Urho3D::RigidBody* CreateBox(Urho3D::Node* parent, const ea::string& name, const Urho3D::Vector3& position,
+    const Urho3D::Vector3& size, float mass)
+{
+    using namespace Urho3D;
+    Node* node = parent->CreateChild(name);
+    node->SetWorldPosition(position);
+    auto* body = node->CreateComponent<RigidBody>();
+    body->SetMass(mass);
+    node->CreateComponent<CollisionShape>()->SetBox(size);
+    return body;
+}
+
+inline Urho3D::RigidBody* CreateBox(
+    Urho3D::Node* parent, const Urho3D::Vector3& position, const Urho3D::Vector3& size, float mass)
+{
+    return CreateBox(parent, "Box", position, size, mass);
 }
 
 } // namespace Tests

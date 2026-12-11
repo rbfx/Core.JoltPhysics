@@ -141,6 +141,10 @@ public:
 protected:
     JPH::Shape* GetOrCreateShape();
     void ResetShape();
+    /// Apply a new height or diameter.
+    void ResetSize();
+    /// Return half of the length of the capsule cylinder.
+    float GetHalfHeight() const;
     void ReleaseKinematic();
     void ApplySettings(bool readdToWorld);
     void OnNodeSet(Node* previousNode, Node* currentNode) override;
