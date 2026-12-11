@@ -26,6 +26,10 @@
 #include <Urho3D/Scene/Scene.h>
 #include <Urho3D/UI/Font.h>
 #include <Urho3D/UI/Text.h>
+
+#include <Jolt/Jolt.h>
+
+#include <Jolt/Physics/Character/CharacterVirtual.h>
 #include <Urho3D/UI/UI.h>
 
 #include "KinematicCharacter.h"
@@ -216,6 +220,7 @@ void KinematicCharacterDemo::CreateInstructions()
 
     // Construct new Text object, set string to display and font to use
     auto* instructionText = GetUIRoot()->CreateChild<Text>();
+    instructionText_ = instructionText;
     instructionText->SetText(
         "Use WASD keys and mouse/touch to move\n"
         "Space to jump, F to toggle 1st/3rd person"
@@ -249,6 +254,16 @@ void KinematicCharacterDemo::Update(float timeStep)
     using namespace Update;
 
     auto* input = GetSubsystem<Input>();
+
+    if (JPH::CharacterVirtual* jolt = kinematicCharacter_ ? kinematicCharacter_->GetCharacter() : nullptr)
+    {
+        const JPH::Vec3 normal = jolt->GetGroundNormal();
+        const JPH::Vec3 velocity = jolt->GetGroundVelocity();
+        instructionText_->SetText(Format("Use WASD keys and mouse/touch to move\n"
+            "Space to jump, F to toggle 1st/3rd person\n"
+            "Ground normal: {:.2f} {:.2f} {:.2f}\nGround velocity: {:.2f} {:.2f} {:.2f}",
+            normal.GetX(), normal.GetY(), normal.GetZ(), velocity.GetX(), velocity.GetY(), velocity.GetZ()));
+    }
 
     if (character_)
     {

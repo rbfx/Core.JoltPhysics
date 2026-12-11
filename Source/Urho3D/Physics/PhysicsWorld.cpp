@@ -149,10 +149,15 @@ public:
         const JPH::CollideShapeResult& collisionResult) override
     {
         // Job threads only read here, the main thread changes the map between the updates
-        return disabledPairs_.contains(MakeBodyPairKey(body1.GetID(), body2.GetID()))
-            ? JPH::ValidateResult::RejectAllContactsForThisBodyPair
-            : JPH::ValidateResult::AcceptAllContactsForThisBodyPair;
+        bool accept = !disabledPairs_.contains(MakeBodyPairKey(body1.GetID(), body2.GetID()));
+        if (accept)
+            world_->OnContactValidate(body1, body2, accept);
+        return accept ? JPH::ValidateResult::AcceptAllContactsForThisBodyPair
+                      : JPH::ValidateResult::RejectAllContactsForThisBodyPair;
     }
+
+    /// World that owns the contact signals.
+    const PhysicsWorld* world_{};
 
     /// Body pairs with disabled collision and the number of constraints that disable each one.
     ea::unordered_map<unsigned long long, unsigned> disabledPairs_;
@@ -160,12 +165,14 @@ public:
     void OnContactAdded(const JPH::Body& body1, const JPH::Body& body2, const JPH::ContactManifold& manifold,
         JPH::ContactSettings& settings) override
     {
+        world_->OnContactSettings(body1, body2, manifold, settings);
         Record(body1, body2, manifold, settings);
     }
 
     void OnContactPersisted(const JPH::Body& body1, const JPH::Body& body2, const JPH::ContactManifold& manifold,
         JPH::ContactSettings& settings) override
     {
+        world_->OnContactSettings(body1, body2, manifold, settings);
         Record(body1, body2, manifold, settings);
     }
 
@@ -506,6 +513,7 @@ PhysicsWorld::PhysicsWorld(Context* context)
 {
     InitializeJolt();
     jolt_ = ea::make_unique<JoltData>(PhysicsWorld::config);
+    jolt_->contactRecorder_.world_ = this;
     jolt_->system_.SetGravity(ToJoltVec3(DEFAULT_GRAVITY));
 }
 
@@ -600,8 +608,10 @@ void PhysicsWorld::StepSimulation(unsigned numSteps, float fixedTimeStep, float 
         for (RigidBody* body : rigidBodies_)
             body->PreStepSimulation(fixedTimeStep);
 
+        inJoltUpdate_ = true;
         const JPH::EPhysicsUpdateError error =
             jolt_->system_.Update(fixedTimeStep, 1, &jolt_->tempAllocator_, &jolt_->jobSystem_);
+        inJoltUpdate_ = false;
         if (error != JPH::EPhysicsUpdateError::None)
             URHO3D_LOGWARNING("Physics: the Jolt update reports error flags {}", static_cast<unsigned>(error));
 

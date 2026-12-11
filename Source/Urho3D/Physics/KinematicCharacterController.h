@@ -80,6 +80,13 @@ public:
     /// Set character diameter.
     void SetDiameter(float diameter);
     /// Return character diameter.
+    /// Return the Jolt character, or null while the controller is not in the world.
+    /// The pointer is valid until the controller leaves the world (disable, removal from node or scene).
+    /// Then the wrapper destroys the object and creates a new one, so do not keep the pointer.
+    /// The wrapper sets the listener again on creation, SetTrigger, SetGravity and attribute changes:
+    /// the trigger listener for a trigger (the default), null otherwise. Set your listener again after these calls.
+    /// A listener of a trigger character replaces the wrapper listener, so dynamic bodies can push the character.
+    JPH::CharacterVirtual* GetCharacter() const { return character_.get(); }
     float GetDiameter() const { return diameter_; }
     /// Set activate triggers flag.
     void SetActivateTriggers(bool activateTriggers);

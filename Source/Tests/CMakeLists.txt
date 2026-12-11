@@ -12,6 +12,7 @@ add_executable (Tests.Jolt
     TestCharacter.cpp
     TestVehicle.cpp
     TestEvents.cpp
+    TestContactHooks.cpp
     TestEngineHooks.cpp
     Replica/CommonUtils.cpp
     Replica/NetworkUtils.cpp

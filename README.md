@@ -60,6 +60,19 @@ Jolt types replace the Bullet types:
 | `RigidBody::GetCompoundShape` | `const JPH::Shape*` |
 | `CollisionShape::GetCollisionShape`, `UpdateDerivedShape` | `JPH::Shape*` |
 | `Constraint::GetConstraint` | `JPH::Constraint*` |
+| `KinematicCharacterController::GetCharacter` | `JPH::CharacterVirtual*` |
+| `PhysicsWorld::OnContactValidate`, `OnContactSettings` (handler arguments) | `JPH::Body`, `JPH::ContactManifold`, `JPH::ContactSettings` |
+
+A user constraint that you attach to `RigidBody::GetBody()` stays when the wrapper destroys the body. Remove the constraint first.
+
+## Contact hooks
+
+`PhysicsWorld::OnContactValidate` rejects contacts. `PhysicsWorld::OnContactSettings` changes the contact settings.
+Subscribe with `signal.Subscribe(receiver, handler)`. Remove the handlers with `signal.Unsubscribe(receiver)`.
+The handlers run on Jolt job threads and must be thread-safe.
+Call `Subscribe` and `Unsubscribe` only on the main thread and outside of the Jolt update.
+The `RigidBody` of a `JPH::Body` is `reinterpret_cast<RigidBody*>(body.GetUserData())`. It can be null.
+The sample `JoltSamples --sample ContactHooks` shows a conveyor belt and a one-way platform.
 
 ## Differences and limits
 

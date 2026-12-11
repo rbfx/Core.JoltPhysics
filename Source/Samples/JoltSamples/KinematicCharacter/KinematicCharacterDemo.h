@@ -15,6 +15,7 @@ namespace Urho3D
 class Node;
 class Scene;
 class KinematicCharacterController;
+class Text;
 
 }
 
@@ -106,6 +107,8 @@ private:
     /// The controllable character component.
     WeakPtr<KinematicCharacter> character_;
     WeakPtr<KinematicCharacterController> kinematicCharacter_;
+    /// Instructions and ground state text.
+    WeakPtr<Text> instructionText_;
     /// First person camera flag.
     bool firstPerson_;
 

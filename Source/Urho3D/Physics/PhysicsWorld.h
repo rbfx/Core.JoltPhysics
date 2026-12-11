@@ -12,6 +12,7 @@
 #include "Urho3D/Math/Sphere.h"
 #include "Urho3D/Math/Vector3.h"
 #include "Urho3D/Physics/CollisionGeometryDataCache.h"
+#include "Urho3D/Physics/ContactSignal.h"
 #include "Urho3D/Replica/NetworkId.h"
 #include "Urho3D/Scene/Component.h"
 
@@ -22,6 +23,9 @@
 
 namespace JPH
 {
+class Body;
+class ContactManifold;
+class ContactSettings;
 class GroupFilter;
 class PhysicsSystem;
 class Shape;
@@ -285,6 +289,26 @@ public:
 
     /// Overrides of the internal configuration.
     static struct PhysicsWorldConfig config;
+
+private:
+    /// True during the Jolt update. It must be before the contact signals.
+    bool inJoltUpdate_{};
+
+public:
+    /// Contact signals. The handlers run on job threads, at the same time as other handlers. They must be thread-safe.
+    /// Handlers can read the bodies but must not change them or the scene.
+    /// The user data of a Jolt body is its RigidBody: reinterpret_cast<RigidBody*>(body.GetUserData()).
+    /// It is null for a body without RigidBody, for example the inner body of a KinematicCharacterController.
+    /// Subscribe and Unsubscribe only on the main thread and outside of the Jolt update.
+    ///
+    /// Validate a contact of two bodies, in any order. Set accept to false to reject it. Do not set it to true.
+    /// Pairs that a constraint disables are rejected before this signal. Jolt can reuse the cached contacts of
+    /// a pair without a new validation, while the bodies do not move relative to each other.
+    ContactSignal<void(const JPH::Body& body1, const JPH::Body& body2, bool& accept)> OnContactValidate{inJoltUpdate_};
+    /// Change the settings of an added or persisted contact. The wrapper records the contact after the handlers,
+    /// so the collision event impulses and the rolling friction use the changed settings.
+    ContactSignal<void(const JPH::Body& body1, const JPH::Body& body2, const JPH::ContactManifold& manifold,
+        JPH::ContactSettings& settings)> OnContactSettings{inJoltUpdate_};
 
 protected:
     /// Handle scene being assigned.
