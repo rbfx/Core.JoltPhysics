@@ -2,7 +2,7 @@
 
 # ci_build.sh <action>
 # ci_platform:       linux|windows
-# ci_action:         dependencies|cache-key|sdk|generate|build|test
+# ci_action:         dependencies|cache-key|sdk|generate|build|test|samples
 # ci_source_dir:     plugin source directory
 # ci_engine_dir:     engine source directory
 # ci_build_dir:      engine build directory (the plugin build directory comes from CMakePresets.json)
@@ -33,7 +33,7 @@ function action-dependencies() {
     if [[ "$ci_platform" == "linux" ]] && command -v apt-get > /dev/null; then
         sudo apt-get update
         sudo apt-get install -y ninja-build uuid-dev \
-            libgl1-mesa-dev libegl1-mesa-dev libdrm-dev libgbm-dev \
+            libgl1-mesa-dev libgl1-mesa-dri xvfb libegl1-mesa-dev libdrm-dev libgbm-dev \
             libx11-dev libxext-dev libxrandr-dev libxrender-dev libxi-dev libxcursor-dev \
             libxss-dev libxfixes-dev libxxf86vm-dev libxtst-dev libxkbcommon-dev \
             libwayland-dev wayland-protocols libdecor-0-dev \
@@ -108,6 +108,18 @@ function action-test() {
         PATH="$(cygpath -u "$ci_sdk_dir")/bin:$(cygpath -u "$ci_sdk_dir")/bin/$config:$PATH"
     fi
     ctest --test-dir "$ci_source_dir/cmake-build/$preset" -C $config --output-on-failure --no-tests=error
+}
+
+# Run each sample for 30 frames on a virtual display. Linux only.
+function action-samples() {
+    local exe=$ci_source_dir/cmake-build/$preset/bin/$config/JoltSamples
+    local name
+    for name in AdvancedNetworking Constraints ContactHooks KinematicCharacter Physics Queries \
+        Ragdolls RayCast RaycastVehicle SceneReplication Shapes StressTest; do
+        echo "Sample $name"
+        JOLTSAMPLES_FRAMES=30 env -u WAYLAND_DISPLAY SDL_VIDEODRIVER=x11 xvfb-run -a \
+            "$exe" --sample "$name" --nosound
+    done
 }
 
 action-$ci_action

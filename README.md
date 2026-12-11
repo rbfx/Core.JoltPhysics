@@ -41,7 +41,7 @@ cmake-build/dev/bin/RelWithDebInfo/Tests.Jolt
 `.github/workflows/build.yml` builds and tests the plugin on Linux (gcc) and Windows (MSVC). The steps are in `ci_build.sh`.
 CI builds its own engine SDK from the engine source with the patch and without physics. CI caches this SDK.
 The repository variables `RBFX_REPOSITORY` (default `rbfx/rbfx`) and `RBFX_REF` (default `master`) select the engine.
-CI does not build the engine unit tests, because they need builtin physics. CI does not run the samples.
+CI does not build the engine unit tests, because they need builtin physics. CI runs every sample for 30 frames on Linux in a virtual display (`xvfb`). CI does not run the samples on Windows.
 
 ## Samples
 
@@ -81,6 +81,12 @@ cmake-build/dev/bin/RelWithDebInfo/JoltSamples --sample SceneReplication Connect
 cmake-build/dev/bin/RelWithDebInfo/JoltSamples --sample AdvancedNetworking StartServer
 cmake-build/dev/bin/RelWithDebInfo/JoltSamples --sample AdvancedNetworking Connect
 ```
+
+## Copied engine files
+
+The files in `Source/Samples/JoltSamples/` and `Source/Tests/Replica/` are copies of files from `Source/Samples/` in the rbfx engine.
+The copies come from the engine commit `eff8f3671d15aa5e9395e7b1814d7b60f8da14a9`.
+Change the copies only to follow the engine files.
 
 ## Use
 

@@ -114,3 +114,9 @@ jobs:
       - name: Test
         shell: bash
         run: ${{ env.ci_build_script }} test
+
+      # The Windows runner has no virtual display.
+      - name: Samples
+        if: matrix.ci_platform == 'linux'
+        shell: bash
+        run: ${{ env.ci_build_script }} samples
