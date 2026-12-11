@@ -177,3 +177,18 @@ TEST_CASE("A vehicle stands on a mesh with reversed winding", "[vehicle]")
     // The chassis stays above its half height, so the suspension holds it
     CHECK(car.GetPosition().y_ > 0.7f);
 }
+
+TEST_CASE("A vehicle with a zero wheel radius stays finite", "[vehicle]")
+{
+    Car car;
+    for (int i = 0; i < car.vehicle_->GetNumWheels(); ++i)
+        car.vehicle_->GetWheel(i)->SetRadius(0.0f);
+    car.Drive(0.0f, 0.5f, 0.0f, 60);
+
+    for (int i = 0; i < car.vehicle_->GetNumWheels(); ++i)
+    {
+        const RaycastVehicleWheel* wheel = car.vehicle_->GetWheel(i);
+        CHECK_FALSE(wheel->GetNode()->GetWorldPosition().IsNaN());
+        CHECK_FALSE(wheel->GetNode()->GetWorldRotation().IsNaN());
+    }
+}

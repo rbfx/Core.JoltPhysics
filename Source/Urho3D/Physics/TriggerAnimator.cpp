@@ -108,14 +108,14 @@ void TriggerAnimator::RegisterEnter(Node* node)
             OnEnter();
         }
     }
-    activeCollisions_.insert(node);
+    activeCollisions_.insert(WeakPtr<Node>(node));
 }
 
 void TriggerAnimator::RegisterExit(Node* node)
 {
-    if (!node)
-        return;
-    activeCollisions_.erase(node);
+    // A removed node sends a null node, so purge expired entries before the null check.
+    for (auto it = activeCollisions_.begin(); it != activeCollisions_.end();)
+        it = (it->Expired() || it->Get() == node) ? activeCollisions_.erase(it) : ++it;
     if (activeCollisions_.empty())
     {
         if (isEntered_)
@@ -158,13 +158,15 @@ void TriggerAnimator::UpdateSubscriptions()
         {
             UnsubscribeFromEvent(E_NODECOLLISIONSTART);
             UnsubscribeFromEvent(E_NODECOLLISIONEND);
+            activeCollisions_.clear();
+            RegisterExit(nullptr);
         }
     }
 }
 
 void TriggerAnimator::StartAnimation(Animation* animation)
 {
-    if (!animation)
+    if (!animation || !GetNode())
         return;
 
     const auto animationController = GetNode()->GetComponent<AnimationController>();

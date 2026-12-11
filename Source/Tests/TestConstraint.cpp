@@ -397,3 +397,11 @@ TEST_CASE("A motor leaves a hard limit when the velocity reverses", "[constraint
     Tests::StepPhysics(joint.world_, 60);
     CHECK(value() < limit - 0.6f * speed);
 }
+
+TEST_CASE("A constraint type can change before the component has a node", "[constraint]")
+{
+    auto context = Tests::MakePhysicsTestContext();
+    auto constraint = MakeShared<Constraint>(context);
+    constraint->SetConstraintType(CONSTRAINT_HINGE);
+    CHECK(constraint->GetConstraintType() == CONSTRAINT_HINGE);
+}

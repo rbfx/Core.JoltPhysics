@@ -7,6 +7,7 @@
 #include "Urho3D/Physics/CollisionShape.h"
 #include "Urho3D/Physics/PhysicsEvents.h"
 #include "Urho3D/Physics/RigidBody.h"
+#include "Urho3D/Physics/TriggerAnimator.h"
 
 #include <Urho3D/IO/MemoryBuffer.h>
 
@@ -81,6 +82,19 @@ ea::vector<ea::string> RunFallingBoxes()
     Tests::StepPhysics(world, 2);
     return log.lines_;
 }
+
+/// Counts the enter and exit calls.
+class CountingAnimator : public TriggerAnimator
+{
+    URHO3D_OBJECT(CountingAnimator, TriggerAnimator);
+
+public:
+    using TriggerAnimator::TriggerAnimator;
+    void OnEnter() override { ++enters_; }
+    void OnExit() override { ++exits_; }
+    unsigned enters_{};
+    unsigned exits_{};
+};
 
 } // namespace
 
@@ -335,4 +349,27 @@ TEST_CASE("A resting kinematic body continues to send trigger contacts", "[event
     Tests::StepPhysics(world, 10);
     CHECK(log.Count("stay") >= numContacts + 9);
     CHECK(log.Count("end") == 0);
+}
+
+TEST_CASE("A trigger animator exits when the node inside is removed", "[events]")
+{
+    auto context = Tests::MakePhysicsTestContext();
+    auto scene = MakeShared<Scene>(context);
+    auto* world = scene->CreateComponent<PhysicsWorld>();
+
+    Node* triggerNode = CreateBox(scene, "Trigger", Vector3::ZERO, Vector3::ONE, 0.0f)->GetNode();
+    triggerNode->GetComponent<RigidBody>()->SetTrigger(true);
+    context->RegisterFactory<CountingAnimator>();
+    auto* animator = triggerNode->CreateComponent<CountingAnimator>();
+    CreateBox(scene, "Box", Vector3::ZERO, Vector3::ONE, 1.0f)->SetUseGravity(false);
+
+    Tests::StepPhysics(world, 2);
+    REQUIRE(animator->enters_ == 1);
+
+    // A removed node sends no usable end event, as the character controller does.
+    scene->GetChild("Box")->Remove();
+    VariantMap data;
+    data[NodeCollisionEnd::P_OTHERNODE] = static_cast<void*>(nullptr);
+    triggerNode->SendEvent(E_NODECOLLISIONEND, data);
+    CHECK(animator->exits_ == 1);
 }

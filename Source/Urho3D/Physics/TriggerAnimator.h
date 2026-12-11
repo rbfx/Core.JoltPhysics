@@ -73,7 +73,7 @@ private:
     /// Exit animation.
     SharedPtr<Animation> exitAnimation_;
     /// Set of active collisions.
-    ea::hash_set<Node*> activeCollisions_;
+    ea::hash_set<WeakPtr<Node>> activeCollisions_;
     /// Last known state: true in entered.
     bool isEntered_{};
 };
