@@ -366,10 +366,10 @@ TEST_CASE("A trigger animator exits when the node inside is removed", "[events]"
     Tests::StepPhysics(world, 2);
     REQUIRE(animator->enters_ == 1);
 
-    // A removed node sends no usable end event, as the character controller does.
+    // A removed body sends no end event.
     scene->GetChild("Box")->Remove();
-    VariantMap data;
-    data[NodeCollisionEnd::P_OTHERNODE] = static_cast<void*>(nullptr);
-    triggerNode->SendEvent(E_NODECOLLISIONEND, data);
+    Tests::StepPhysics(world, 2);
+    CHECK(animator->exits_ == 1);
+    Tests::StepPhysics(world, 2);
     CHECK(animator->exits_ == 1);
 }

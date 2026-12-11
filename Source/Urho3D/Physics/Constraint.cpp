@@ -669,6 +669,9 @@ void Constraint::CreateConstraint()
 {
     URHO3D_PROFILE("CreateConstraint");
 
+    if (node_)
+        cachedWorldScale_ = node_->GetWorldScale();
+
     ReleaseConstraint();
 
     ownBody_ = GetComponent<RigidBody>();

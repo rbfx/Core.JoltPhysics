@@ -143,6 +143,20 @@ void TriggerAnimator::HandleNodeCollisionEnd(StringHash eventType, VariantMap& e
     RegisterExit(other);
 }
 
+void TriggerAnimator::HandlePostStep(StringHash eventType, VariantMap& eventData)
+{
+    if (!isEntered_)
+        return;
+    for (const WeakPtr<Node>& node : activeCollisions_)
+    {
+        if (node.Expired())
+        {
+            RegisterExit(nullptr);
+            return;
+        }
+    }
+}
+
 void TriggerAnimator::UpdateSubscriptions()
 {
     const bool subscribe = GetNode() != nullptr && IsEnabledEffective();
@@ -153,11 +167,13 @@ void TriggerAnimator::UpdateSubscriptions()
         {
             SubscribeToEvent(GetNode(), E_NODECOLLISIONSTART, URHO3D_HANDLER(TriggerAnimator, HandleNodeCollisionStart));
             SubscribeToEvent(GetNode(), E_NODECOLLISIONEND, URHO3D_HANDLER(TriggerAnimator, HandleNodeCollisionEnd));
+            SubscribeToEvent(E_PHYSICSPOSTSTEP, URHO3D_HANDLER(TriggerAnimator, HandlePostStep));
         }
         else
         {
             UnsubscribeFromEvent(E_NODECOLLISIONSTART);
             UnsubscribeFromEvent(E_NODECOLLISIONEND);
+            UnsubscribeFromEvent(E_PHYSICSPOSTSTEP);
             activeCollisions_.clear();
             RegisterExit(nullptr);
         }
