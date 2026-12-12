@@ -1214,7 +1214,9 @@ void PhysicsWorld::OnSceneSet(Scene* previousScene, Scene* scene)
         scene_ = GetScene();
         SubscribeToEvent(scene_, E_SCENESUBSYSTEMUPDATE, &PhysicsWorld::HandleSceneSubsystemUpdate);
         SubscribeToEvent(scene_, E_WORLDORIGINUPDATE, &PhysicsWorld::HandleWorldOriginUpdate);
+#ifdef URHO3D_PARTICLE_GRAPH
         SubscribeToEvent(scene_, E_PARTICLEBOUNCE, &PhysicsWorld::HandleParticleBounce);
+#endif
 #ifdef URHO3D_NAVIGATION
         SubscribeToEvent(scene_, E_NAVIGATIONGEOMETRYCOLLECT, &PhysicsWorld::HandleNavigationGeometryCollect);
         SubscribeToEvent(scene_, E_NAVIGATIONGEOMETRYBUILD, &PhysicsWorld::HandleNavigationGeometryBuild);
@@ -1227,7 +1229,9 @@ void PhysicsWorld::OnSceneSet(Scene* previousScene, Scene* scene)
     {
         UnsubscribeFromEvent(E_SCENESUBSYSTEMUPDATE);
         UnsubscribeFromEvent(E_WORLDORIGINUPDATE);
+#ifdef URHO3D_PARTICLE_GRAPH
         UnsubscribeFromEvent(E_PARTICLEBOUNCE);
+#endif
 #ifdef URHO3D_NAVIGATION
         UnsubscribeFromEvent(E_NAVIGATIONGEOMETRYCOLLECT);
         UnsubscribeFromEvent(E_NAVIGATIONGEOMETRYBUILD);
@@ -1238,42 +1242,52 @@ void PhysicsWorld::OnSceneSet(Scene* previousScene, Scene* scene)
     }
 }
 
+#ifdef URHO3D_PARTICLE_GRAPH
 void PhysicsWorld::HandleParticleBounce(StringHash eventType, VariantMap& eventData)
 {
     using namespace ParticleBounce;
+    if (eventData[P_HANDLED].GetBool())
+        return;
+
     auto* node = static_cast<Node*>(eventData[P_NODE].GetPtr());
-    Vector3 pos = eventData[P_POSITION].GetVector3();
-    Vector3 velocity = eventData[P_VELOCITY].GetVector3();
+    auto* batch = static_cast<ParticleBounceBatch*>(eventData[P_BATCH].GetVoidPtr());
     const float timeStep = eventData[P_TIMESTEP].GetFloat();
+    const float bounceFactor = eventData[P_BOUNCEFACTOR].GetFloat();
+    const float dampen = eventData[P_DAMPEN].GetFloat();
+    const Vector3 gravityStep = GetGravity() * timeStep;
 
-    velocity += GetGravity() * timeStep;
-    PhysicsRaycastResult res;
-    const Vector3 offset = velocity * timeStep;
-
-    const float distance = offset.Length();
-    if (distance > 1e-6f)
+    for (unsigned i = 0; i < batch->numParticles_; ++i)
     {
-        Vector3 wp = node->LocalToWorld(pos);
-        const float radius = 0.1f;
-        SphereCast(res, Ray(wp, offset * (1.0f / distance)), radius, distance);
-        if (res.body_)
+        Vector3& pos = batch->positions_[i];
+        Vector3& velocity = batch->velocities_[i];
+
+        velocity += gravityStep;
+        PhysicsRaycastResult res;
+        const Vector3 offset = velocity * timeStep;
+
+        const float distance = offset.Length();
+        if (distance > 1e-6f)
         {
-            wp = wp.Lerp(res.position_, 0.99f);
-            pos = node->WorldToLocal(wp);
-            const float bounceScale = (1.0f + eventData[P_BOUNCEFACTOR].GetFloat()) * velocity.DotProduct(res.normal_);
-            velocity -= res.normal_ * bounceScale;
-            const float dampen = eventData[P_DAMPEN].GetFloat();
-            if (dampen > 0.0f)
-                velocity *= (1.0f - dampen);
+            Vector3 wp = node->LocalToWorld(pos);
+            const float radius = 0.1f;
+            SphereCast(res, Ray(wp, offset * (1.0f / distance)), radius, distance);
+            if (res.body_)
+            {
+                wp = wp.Lerp(res.position_, 0.99f);
+                pos = node->WorldToLocal(wp);
+                const float bounceScale = (1.0f + bounceFactor) * velocity.DotProduct(res.normal_);
+                velocity -= res.normal_ * bounceScale;
+                if (dampen > 0.0f)
+                    velocity *= (1.0f - dampen);
+            }
+            else
+                pos += offset;
         }
-        else
-            pos += offset;
     }
 
-    eventData[P_POSITION] = pos;
-    eventData[P_VELOCITY] = velocity;
     eventData[P_HANDLED] = true;
 }
+#endif
 
 #ifdef URHO3D_NAVIGATION
 

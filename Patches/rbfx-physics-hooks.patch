@@ -86,34 +86,35 @@ index 9681530fe0..503ca364f9 100644
  #endif
  #include "Urho3D/Scene/Node.h"
  #include "Urho3D/Math/Ray.h"
-@@ -38,6 +40,32 @@ public:
+@@ -38,6 +40,33 @@ public:
              pin3[i] = pin1[i];
              RayCastAndBounce(context, node, physics, pin2[i], pin3[i]);
          }
 +#else
++        if (numParticles == 0)
++            return;
 +        using namespace ParticleBounce;
-+        auto bounce = static_cast<Bounce*>(GetGraphNode());
-+        Scene* scene = GetScene();
 +        for (unsigned i = 0; i < numParticles; ++i)
 +        {
 +            pin2[i] = pin0[i];
 +            pin3[i] = pin1[i];
++        }
 +
-+            VariantMap& eventData = scene->GetEventDataMap();
-+            eventData[P_NODE] = GetNode();
-+            eventData[P_POSITION] = pin2[i];
-+            eventData[P_VELOCITY] = pin3[i];
-+            eventData[P_TIMESTEP] = context.timeStep_;
-+            eventData[P_BOUNCEFACTOR] = bounce->GetBounceFactor();
-+            eventData[P_DAMPEN] = bounce->GetDampen();
-+            scene->SendEvent(E_PARTICLEBOUNCE, eventData);
++        auto bounce = static_cast<Bounce*>(GetGraphNode());
++        Scene* scene = GetScene();
++        ParticleBounceBatch batch{pin2, pin3, numParticles};
++        VariantMap& eventData = scene->GetEventDataMap();
++        eventData[P_NODE] = GetNode();
++        eventData[P_BATCH] = static_cast<void*>(&batch);
++        eventData[P_TIMESTEP] = context.timeStep_;
++        eventData[P_BOUNCEFACTOR] = bounce->GetBounceFactor();
++        eventData[P_DAMPEN] = bounce->GetDampen();
++        eventData[P_HANDLED] = false;
++        scene->SendEvent(E_PARTICLEBOUNCE, eventData);
 +
-+            if (eventData[P_HANDLED].GetBool())
-+            {
-+                pin2[i] = eventData[P_POSITION].GetVector3();
-+                pin3[i] = eventData[P_VELOCITY].GetVector3();
-+            }
-+            else
++        if (!eventData[P_HANDLED].GetBool())
++        {
++            for (unsigned i = 0; i < numParticles; ++i)
 +                pin2[i] += pin3[i] * context.timeStep_;
 +        }
  #endif
@@ -680,28 +681,41 @@ new file mode 100644
 index 0000000000..2f4234e399
 --- /dev/null
 +++ b/Source/Urho3D/Scene/ScenePhysicsEvents.h
-@@ -0,0 +1,72 @@
+@@ -0,0 +1,85 @@
 +// Copyright (c) 2026 the rbfx project.
 +// This work is licensed under the terms of the MIT license.
 +// For a copy, see <https://opensource.org/licenses/MIT> or the accompanying LICENSE file.
 +
 +/// \file
-+/// Events for a physics implementation in a plugin. The engine sends them on the Scene
-+/// only if the builtin physics is disabled.
++/// Events for the physics implementation: the builtin physics or a plugin.
++/// The engine sends them on the Scene.
 +
 +#pragma once
 +
 +#include "Urho3D/Core/Object.h"
++#include "Urho3D/Math/Vector3.h"
++#ifdef URHO3D_PARTICLE_GRAPH
++    #include "Urho3D/Particles/Span.h"
++#endif
 +
 +namespace Urho3D
 +{
 +
-+/// One particle wants to move and bounce. A handler updates the position and the velocity.
++#ifdef URHO3D_PARTICLE_GRAPH
++/// Particles of one bounce node. A handler updates the positions and the velocities in place.
++struct ParticleBounceBatch
++{
++    SparseSpan<Vector3> positions_;  // local, in and out
++    SparseSpan<Vector3> velocities_; // in and out
++    unsigned numParticles_{};
++};
++#endif
++
++/// The particles of one bounce node want to move and bounce. A handler updates the batch.
 +URHO3D_EVENT(E_PARTICLEBOUNCE, ParticleBounce)
 +{
 +    URHO3D_PARAM(P_NODE, Node);                 // Node pointer
-+    URHO3D_PARAM(P_POSITION, Position);         // Vector3, local, in and out
-+    URHO3D_PARAM(P_VELOCITY, Velocity);         // Vector3, in and out
++    URHO3D_PARAM(P_BATCH, Batch);               // ParticleBounceBatch pointer
 +    URHO3D_PARAM(P_TIMESTEP, TimeStep);         // float
 +    URHO3D_PARAM(P_BOUNCEFACTOR, BounceFactor); // float
 +    URHO3D_PARAM(P_DAMPEN, Dampen);             // float

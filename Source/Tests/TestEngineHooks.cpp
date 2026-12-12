@@ -28,6 +28,7 @@ void CreateFloor(Scene* scene)
 
 } // namespace
 
+#ifdef URHO3D_PARTICLE_GRAPH
 TEST_CASE("Particle bounces on a floor", "[hooks]")
 {
     auto context = Tests::MakePhysicsTestContext();
@@ -37,19 +38,25 @@ TEST_CASE("Particle bounces on a floor", "[hooks]")
     Node* emitter = scene->CreateChild("Emitter");
 
     using namespace ParticleBounce;
+    Vector3 positions[] = {Vector3(0.0f, 1.0f, 0.0f)};
+    Vector3 velocities[] = {Vector3(0.0f, -20.0f, 0.0f)};
+    unsigned indices[] = {0};
+    ParticleBounceBatch batch{SparseSpan<Vector3>(positions, indices), SparseSpan<Vector3>(velocities, indices), 1};
+
     VariantMap& eventData = scene->GetEventDataMap();
     eventData[P_NODE] = emitter;
-    eventData[P_POSITION] = Vector3(0.0f, 1.0f, 0.0f);
-    eventData[P_VELOCITY] = Vector3(0.0f, -20.0f, 0.0f);
+    eventData[P_BATCH] = static_cast<void*>(&batch);
     eventData[P_TIMESTEP] = 0.1f;
     eventData[P_BOUNCEFACTOR] = 1.0f;
     eventData[P_DAMPEN] = 0.0f;
+    eventData[P_HANDLED] = false;
     scene->SendEvent(E_PARTICLEBOUNCE, eventData);
 
     REQUIRE(eventData[P_HANDLED].GetBool());
-    CHECK(eventData[P_POSITION].GetVector3().y_ == Catch::Approx(0.0f).margin(0.15f));
-    CHECK(eventData[P_VELOCITY].GetVector3().y_ > 20.0f);
+    CHECK(positions[0].y_ == Catch::Approx(0.0f).margin(0.15f));
+    CHECK(velocities[0].y_ > 20.0f);
 }
+#endif
 
 #ifdef URHO3D_NAVIGATION
 TEST_CASE("Navigation mesh uses collision shapes without a drawable", "[hooks]")
